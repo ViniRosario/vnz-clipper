@@ -1,0 +1,25 @@
+# segredos
+.env
+*.env
+!.env.example
+client_secret*.json
+token*.json
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# node
+node_modules/
+dist/
+
+# mídia (vídeos ficam no D:, nunca no repo)
+*.mp4
+*.mov
+*.wav
+*.mp3
+
+# claude code local
+.claude/settings.local.json

@@ -62,7 +62,7 @@ def planejar_dia(dia: date, horarios: str = HORARIOS_PADRAO, redes: list[str] | 
     """Quais cortes do dia ainda faltam agendar e em qual horário livre cada um vai."""
     redes = redes or list(REDES)
     pasta = pasta_cortes() / dia.isoformat()
-    videos = sorted(pasta.glob("*.mp4")) if pasta.exists() else []
+    videos = sorted(v for v in pasta.glob("*.mp4") if not v.stem.endswith("_ig")) if pasta.exists() else []
     reg = ler_registro()
     pendentes = [v for v in videos if not all(r in reg.get(chave(v), {}) for r in redes)]
     agora = datetime.now(BAHIA) + timedelta(minutes=10)

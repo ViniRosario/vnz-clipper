@@ -21,6 +21,12 @@ class Corte:
     hashtags: list[str] = field(default_factory=list)
     rodape: str = ""          # crédito da live + "Segue o @vnzcortes7"
 
+    @property
+    def video_ig(self) -> Path | None:
+        """Versão do Instagram (tela cheia, sem borda): 'NN - TITULO_ig.mp4' ao lado do vídeo, se existir."""
+        p = self.video.with_name(self.video.stem + "_ig.mp4")
+        return p if p.exists() else None
+
     @classmethod
     def do_arquivo(cls, video: Path) -> "Corte":
         video = Path(video)

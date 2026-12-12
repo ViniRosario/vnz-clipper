@@ -13,5 +13,6 @@ def postar(corte: Corte, agendar_para: datetime | None = None) -> str:
     comentario = os.getenv("BUFFER_PRIMEIRO_COMENTARIO", "").strip().lower() in ("sim", "s", "1", "true")
     meta = {"instagram": {"type": buffer.Enum("reel"), "shouldShareToFeed": True,
                           "firstComment": (corte.pergunta or None) if comentario else None}}
-    return buffer.criar_post(buffer.canal_id("instagram"), corte.texto_curto()[:2200], corte.video, meta,
-                             agendar_para)
+    # Reels com borda perde alcance: usa a versão em tela cheia (_ig.mp4) quando a skill gerou uma
+    return buffer.criar_post(buffer.canal_id("instagram"), corte.texto_curto()[:2200], corte.video_ig or corte.video,
+                             meta, agendar_para)

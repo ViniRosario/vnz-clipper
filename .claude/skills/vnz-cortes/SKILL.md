@@ -77,10 +77,26 @@ Nota 0–100: 90+ = para o dedo de qualquer um; abaixo de 60 nem escreva. Não i
   (a 1ª letra maiúscula), igual um tweet: "Ele não acreditou no valor do primeiro banco". Fórmulas que funcionam:
   "ELE NÃO ESPERAVA ISSO NO GTA 6", "NINGUÉM VIU ESSE DETALHE NO TRAILER", "[STREAMER] SURTOU COM…",
   "ISSO MUDA TUDO NO GTA 6", "O ERRO QUE A ROCKSTAR DEIXOU…". Use nome do streamer quando ele é conhecido.
+- **Checagem do gancho (faça em todo `titulo` antes de entregar; dê 0–5 e reescreva se tirar menos de 4):**
+  1. **Tamanho:** 5 a 12 palavras.
+  2. **Começa forte:** a parte que prende vem nas 3 primeiras palavras (nome do streamer, número, "Ninguém",
+     "Nunca", "Ele não…"). Nada de abrir com "Então", "Olha", "Galera", "Gente", "Vocês viram".
+  3. **Concreto:** tem um nome, número ou coisa específica ("primeiro banco", "40 segundos", "Vice City"),
+     não algo vago ("isso aqui", "uma coisa").
+  4. **Algo em jogo:** surpresa, perda, erro, exagero ou contraste ("perdeu o som bem na estreia").
+  5. **Não entrega o final:** a pessoa precisa assistir pra saber o que aconteceu.
+  Escreva 3 opções de gancho de fórmulas diferentes, dê a nota de cada uma e fique com a maior.
 - `titulo_youtube`: frase normal com a palavra-chave no começo ("GTA 6: …"), até 70 letras.
-- `post`: 1–2 frases que puxam comentário + emoji. `pergunta`: pergunta fácil de responder (gera comentário).
-- `hashtags`: 4–6. Em GTA 6, sempre `#gta6`; ex.: `#gta6 #gtavi #gta6trailer #cortes #nomedostreamer`.
-  Inclua o nome do streamer como hashtag (quem segue o streamer procura por ele).
+- `post` (legenda do TikTok e do Reels), regras:
+  - **Os primeiros 125 caracteres decidem:** é só isso que aparece antes do "mais". A frase que puxa o clique
+    ou o comentário tem que caber aí. Nunca comece repetindo o título do vídeo.
+  - 1–2 frases + **uma pergunta só** no fim (um pedido por post: comentar OU salvar OU seguir, nunca os três).
+  - Até 4 emojis a cada 100 letras. **Nenhum link** na legenda (o crédito com link fica no fim, depois das
+    hashtags, e já vem pronto no `.txt`).
+- `pergunta`: pergunta fácil de responder em uma palavra ou número (gera comentário). Diferente da do `post`.
+- `hashtags`: **4–5** (mais que isso não ajuda e parece spam). Em GTA 6, sempre `#gta6`; ex.:
+  `#gta6 #gtavi #cortes #nomedostreamer`. Inclua o nome do streamer como hashtag (quem segue o streamer procura
+  por ele).
 - O `.txt` já fecha com "Segue o @vnzcortes7 pra mais cortes" e o crédito com link e minuto da live.
 - `destaques`: palavras que ficam verdes na legenda (nomes, números, "Vice City").
 

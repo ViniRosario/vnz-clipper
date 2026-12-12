@@ -58,7 +58,9 @@ def escolher_momentos(pasta_trabalho: Path, quantos: int, pasta_cortes: Path, lo
         f"Você é a parte criativa da skill vnz-cortes descrita acima. Leia os CANDIDATOS DA LIVE e escolha os "
         f"{pedido} melhores momentos seguindo à risca as regras (seção 'Como escolher momentos', 'Regras de "
         f"retenção' e 'Títulos'). O vídeo sai no estilo tweet: escreva o 'titulo' como frase normal (só a 1ª "
-        f"letra maiúscula), até ~45 letras. Responda SOMENTE com a lista JSON no formato do momentos.json, sem "
+        f"letra maiúscula), até ~45 letras. Aplique a 'Checagem do gancho' em cada título (fique com a melhor de 3 "
+        f"opções, nota mínima 4) e as regras do 'post' (frase que puxa o clique nos primeiros 125 caracteres, "
+        f"uma pergunta só, 4–5 hashtags). Responda SOMENTE com a lista JSON no formato do momentos.json, sem "
         f"nenhum texto antes ou depois. Não use ferramentas."
     )
     log(f"pedindo {pedido} momentos ao Claude…")

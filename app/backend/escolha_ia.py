@@ -60,7 +60,10 @@ def escolher_momentos(pasta_trabalho: Path, quantos: int, pasta_cortes: Path, lo
         f"retenção' e 'Títulos'). O vídeo sai no estilo tweet: escreva o 'titulo' como frase normal (só a 1ª "
         f"letra maiúscula), até ~45 letras. Aplique a 'Checagem do gancho' em cada título (fique com a melhor de 3 "
         f"opções, nota mínima 4) e as regras do 'post' (frase que puxa o clique nos primeiros 125 caracteres, "
-        f"uma pergunta só, 4–5 hashtags). Responda SOMENTE com a lista JSON no formato do momentos.json, sem "
+        f"uma pergunta só, 3–5 hashtags começando por #coringa). Em cada momento escreva 'comentarios' (2 ou 3 "
+        f"textos curtos com a opinião do canal, no tempo da live) e, se tiver um pico engraçado, 'congela'. Só "
+        f"entregue momentos com nota 85 ou mais, mesmo que sobrem menos que {pedido}: qualidade antes de volume. "
+        f"Responda SOMENTE com a lista JSON no formato do momentos.json, sem "
         f"nenhum texto antes ou depois. Não use ferramentas."
     )
     log(f"pedindo {pedido} momentos ao Claude…")

@@ -33,7 +33,8 @@ from tarefas import TAREFAS, VNZ_CMD, Tarefa, enfileirar, rodar_skill  # noqa: E
 
 TRABALHO = Path.home() / "vnz-cortes" / "trabalho"
 FRONT = RAIZ / "app" / "frontend"
-CAMPOS_HIST = ["views_tiktok", "views_shorts", "views_reels", "retencao_%", "obs"]
+CAMPOS_HIST = ["views_tiktok", "views_shorts", "views_reels", "retencao_%", "ig_taxa_pulo", "ig_compartilhamentos",
+               "tt_pct_completo", "tt_origem_paravoce", "yt_visualizado_vs_deslizado", "yt_views_engajadas", "obs"]
 
 app = FastAPI(title="VNZ Clipper")
 
@@ -161,10 +162,13 @@ def cortes(dia: str):
     reg = acoes.ler_registro()
     out = []
     for mp4 in sorted(d.glob("*.mp4")):
+        if mp4.stem.endswith("_ig"):     # versão do Instagram: vai junto com o corte principal
+            continue
         c = Corte.do_arquivo(mp4)
         out.append({"dia": dia, "arquivo": mp4.name, "titulo": c.titulo, "legenda": c.legenda,
                     "pergunta": c.pergunta, "hashtags": " ".join(c.hashtags), "rodape": c.rodape,
-                    "mb": round(mp4.stat().st_size / 1e6, 1), "postado": reg.get(acoes.chave(mp4), {})})
+                    "mb": round(mp4.stat().st_size / 1e6, 1), "postado": reg.get(acoes.chave(mp4), {}),
+                    "arquivo_ig": c.video_ig.name if c.video_ig else ""})
     return out
 
 
@@ -185,8 +189,11 @@ def salvar_textos(dia: str, arquivo: str, t: Textos):
     mp4 = arquivo_corte(dia, arquivo)
     c = Corte.do_arquivo(mp4)
     tags = " ".join(re.findall(r"#\w+", t.hashtags))
-    mp4.with_suffix(".txt").write_text(
-        f"TÍTULO (YouTube Shorts, até 100 letras):\n{t.titulo.strip()[:100]}\n\n"
+    txt = mp4.with_suffix(".txt")
+    antigo = txt.read_text(encoding="utf-8-sig") if txt.exists() else ""
+    topo = antigo.split("TÍTULO (YouTube", 1)[0] if "TÍTULO (YouTube" in antigo else ""   # bloco ARQUIVOS
+    txt.write_text(
+        f"{topo}TÍTULO (YouTube Shorts, até 100 letras):\n{t.titulo.strip()[:100]}\n\n"
         f"LEGENDA (TikTok / Reels):\n{t.legenda.strip()}\n\n"
         f"PERGUNTA PRA FIXAR NOS COMENTÁRIOS:\n{t.pergunta.strip()}\n\n"
         f"HASHTAGS:\n{tags}\n\n{c.rodape}\n", encoding="utf-8")
@@ -201,7 +208,7 @@ def descartar(dia: str, arquivo: str):
         raise HTTPException(400, "Esse corte já foi postado/agendado.")
     destino = pasta() / "descartados" / dia
     destino.mkdir(parents=True, exist_ok=True)
-    for arq in (mp4, mp4.with_suffix(".txt")):
+    for arq in (mp4, mp4.with_suffix(".txt"), mp4.with_name(mp4.stem + "_ig.mp4")):
         if arq.exists():
             shutil.move(str(arq), str(destino / arq.name))
     return {"ok": True}
@@ -313,6 +320,8 @@ def salvar_metrica(m: Metrica):
     if not alvo:
         raise HTTPException(404, "linha não encontrada")
     alvo[m.campo] = m.valor.strip()
+    if m.campo not in campos:            # historico.csv antigo, sem as colunas novas
+        campos.insert(campos.index("obs") if "obs" in campos else len(campos), m.campo)
     with open(_arq_hist(), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, fieldnames=campos, delimiter=";")
         w.writeheader()

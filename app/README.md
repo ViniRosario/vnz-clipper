@@ -20,7 +20,7 @@ precisa. A janela preta é o servidor: feche ela pra desligar o app.
 O topo do app mostra ✓/✗ pra Skill, Claude e Buffer.
 
 ## Telas
-- **Novo corte**: cola o link (ou busca lives de GTA 6) → o app baixa, transcreve e o Claude sugere momentos →
+- **Novo corte**: cola o link (ou busca as últimas lives e vídeos do Coringa) → o app baixa, transcreve e o Claude sugere momentos →
   você marca quais viram vídeo, ajusta o título e manda montar.
 - **Cortes do dia**: assiste, edita título/legenda/hashtags, posta agora, agenda num horário ou descarta
   (vai pra `descartados`, não apaga). "Agendar o dia" põe os pendentes em 12h, 18h e 21h.

@@ -282,14 +282,21 @@ async function carregarHistorico() {
   const tabela = $("#tabela-historico");
   if (!linhas.length) { tabela.innerHTML = `<tr><td class="vazio">Nenhum vídeo ainda.</td></tr>`; return; }
   const campo = (l, k, cls = "") => `<input class="${cls}" data-data="${esc(l.data)}" data-arquivo="${esc(l.arquivo)}" data-campo="${k}" value="${esc(l[k])}">`;
-  tabela.innerHTML = `<tr><th>Data</th><th>Título</th><th>Duração</th><th>Postado</th>
-      <th>Views TikTok</th><th>Views Shorts</th><th>Views Reels</th><th>Retenção %</th><th>Obs</th></tr>` +
+  tabela.innerHTML = `<tr><th>Data</th><th>Título</th><th>Tipo / gancho</th><th>Duração</th><th>Postado</th>
+      <th>Views TikTok</th><th>Views Shorts</th><th>Views Reels</th><th>Retenção %</th>
+      <th title="Instagram: taxa de pulo (%)">IG pulo %</th><th title="Instagram: compartilhamentos">IG compart.</th>
+      <th title="TikTok: % que assistiu até o fim">TT % completo</th><th title="TikTok: % das views vindas do Para Você">TT Para Você %</th>
+      <th title="YouTube Shorts: visualizado x deslizado (%)">YT vistos %</th><th title="YouTube Shorts: views engajadas">YT engajadas</th>
+      <th>Obs</th></tr>` +
     linhas.map((l) => `<tr>
       <td>${esc(l.data.split("-").reverse().join("/"))}</td>
-      <td>${esc(l.titulo)}</td><td>${esc(l.duracao_s)} s</td>
+      <td>${esc(l.titulo)}</td><td>${esc([l.tipo, l.gancho].filter(Boolean).join(" / ") || "—")}</td><td>${esc(l.duracao_s)} s</td>
       <td>${Object.keys(l.postado || {}).map((r) => REDES[r]).join(", ") || "—"}</td>
       <td>${campo(l, "views_tiktok")}</td><td>${campo(l, "views_shorts")}</td><td>${campo(l, "views_reels")}</td>
-      <td>${campo(l, "retencao_%")}</td><td>${campo(l, "obs", "obs")}</td></tr>`).join("");
+      <td>${campo(l, "retencao_%")}</td><td>${campo(l, "ig_taxa_pulo")}</td><td>${campo(l, "ig_compartilhamentos")}</td>
+      <td>${campo(l, "tt_pct_completo")}</td><td>${campo(l, "tt_origem_paravoce")}</td>
+      <td>${campo(l, "yt_visualizado_vs_deslizado")}</td><td>${campo(l, "yt_views_engajadas")}</td>
+      <td>${campo(l, "obs", "obs")}</td></tr>`).join("");
 }
 $("#tabela-historico").addEventListener("change", async (e) => {
   const i = e.target;

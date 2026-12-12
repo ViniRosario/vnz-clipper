@@ -233,21 +233,33 @@ def pasta(a):
 def buscar(a):
     termo = a.termo or cfg().get("tema") or "gta 6"
     n = a.quantas
-    r = subprocess.run(ytdlp() + ["--flat-playlist", "--dump-json", "--no-warnings",
-                                  f"ytsearchdate{n * 4}:{termo} live"], capture_output=True, text=True)
-    vistos = []
-    for linha in r.stdout.splitlines():
-        try:
-            v = json.loads(linha)
-        except json.JSONDecodeError:
-            continue
-        if v.get("live_status") in ("is_live", "is_upcoming"):
-            continue
-        d = v.get("duration") or 0
-        if d < a.min_minutos * 60:
-            continue
-        vistos.append(v)
+
+    def procurar(busca):
+        r = subprocess.run(ytdlp() + ["--flat-playlist", "--dump-json", "--no-warnings", busca],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        achados = []
+        for linha in r.stdout.splitlines():
+            try:
+                v = json.loads(linha)
+            except json.JSONDecodeError:
+                continue
+            if v.get("live_status") in ("is_live", "is_upcoming"):
+                continue
+            if (v.get("duration") or 0) < a.min_minutos * 60:
+                continue
+            achados.append(v)
+        return achados
+
+    # 1º: mais recentes; se não vier nada (a busca por data do YouTube às vezes volta vazia), por relevância
+    vistos = procurar(f"ytsearchdate{n * 4}:{termo} live") or procurar(f"ytsearch{n * 4}:{termo} reagindo")
     vistos.sort(key=lambda v: v.get("view_count") or 0, reverse=True)
+    if getattr(a, "json", False):
+        print(json.dumps([{"titulo": v.get("title"), "canal": v.get("channel") or v.get("uploader"),
+                           "duracao": v.get("duration") or 0, "views": v.get("view_count"),
+                           "url": f"https://www.youtube.com/watch?v={v.get('id')}",
+                           "thumb": f"https://i.ytimg.com/vi/{v.get('id')}/mqdefault.jpg"} for v in vistos[:n]],
+                         ensure_ascii=False))
+        return
     if not vistos:
         print("Não achei nada longo e recente com esse termo. Tente outro termo com --termo.")
         return
@@ -1118,7 +1130,8 @@ def main():
     p = sub.add_parser("buscar")
     p.add_argument("--termo")
     p.add_argument("--quantas", type=int, default=8)
-    p.add_argument("--min-minutos", type=int, default=20)
+    p.add_argument("--min-minutos", type=int, default=10)
+    p.add_argument("--json", action="store_true", help="saída em JSON (pro app)")
     p.set_defaults(f=buscar)
     p = sub.add_parser("preparar")
     p.add_argument("link")

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VNZ Clipper</title>
+  <link rel="icon" href="/logo.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div class="marca"><img src="/logo.png" alt=""><span>VNZ Clipper</span></div>
+    <nav id="abas">
+      <button data-aba="novo" class="ativa">Novo corte</button>
+      <button data-aba="cortes">Cortes do dia</button>
+      <button data-aba="postagens">Postagens</button>
+      <button data-aba="historico">Histórico</button>
+    </nav>
+    <div id="saude"></div>
+  </header>
+
+  <div id="corpo">
+    <main>
+      <!-- ============ NOVO CORTE ============ -->
+      <section id="aba-novo" class="aba">
+        <div class="bloco">
+          <h2>Cortar uma live</h2>
+          <form id="form-link" class="linha">
+            <input id="link" type="url" placeholder="Cole o link da live ou vídeo (YouTube, Twitch…)" required>
+            <label class="pequeno">Cortes
+              <select id="quantos"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
+            </label>
+            <button class="primario">Preparar</button>
+          </form>
+          <p class="dica">O app baixa o áudio, transcreve, acha os picos de reação e o Claude sugere os melhores momentos. Você escolhe quais viram vídeo.</p>
+        </div>
+
+        <div id="escolhas"></div>
+
+        <div class="bloco">
+          <h2>Buscar lives</h2>
+          <form id="form-busca" class="linha">
+            <input id="termo" placeholder="gta 6 (padrão)">
+            <button>Buscar</button>
+          </form>
+          <div id="resultados" class="grade-busca"></div>
+        </div>
+      </section>
+
+      <!-- ============ CORTES DO DIA ============ -->
+      <section id="aba-cortes" class="aba" hidden>
+        <div class="bloco linha topo-cortes">
+          <label>Dia <select id="dia"></select></label>
+          <span class="espaco"></span>
+          <button id="agendar-dia" class="primario">Agendar o dia</button>
+        </div>
+        <div id="lista-cortes" class="grade-cortes"></div>
+      </section>
+
+      <!-- ============ POSTAGENS ============ -->
+      <section id="aba-postagens" class="aba" hidden>
+        <div class="bloco linha">
+          <h2>Postagens no Buffer</h2><span class="espaco"></span><button id="atualizar-postagens">Atualizar</button>
+        </div>
+        <div id="lista-postagens"></div>
+      </section>
+
+      <!-- ============ HISTÓRICO ============ -->
+      <section id="aba-historico" class="aba" hidden>
+        <div class="bloco">
+          <h2>Histórico</h2>
+          <p class="dica">Anote as views e a retenção de cada vídeo: o Claude usa isso pra repetir o que mais funcionou.</p>
+        </div>
+        <div class="tabela-rolagem"><table id="tabela-historico"></table></div>
+      </section>
+    </main>
+
+    <aside>
+      <h3>Tarefas</h3>
+      <div id="tarefas"><p class="vazio">Nada rodando.</p></div>
+    </aside>
+  </div>
+
+  <dialog id="dlg-log"><pre id="log"></pre><form method="dialog"><button>Fechar</button></form></dialog>
+  <div id="aviso" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>

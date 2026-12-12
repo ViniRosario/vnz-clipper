@@ -1,27 +1,31 @@
 #!/usr/bin/env python3
-"""VNZ Cortes: fábrica de cortes verticais de GTA 6 focada em retenção.
+"""VNZ Cortes: fábrica de cortes verticais de lives/vídeos de streamer (foco: Coringa) focada em retenção.
 
 Comandos (use o atalho:  Windows  & "$HOME\\vnz-cortes\\vnz.cmd" COMANDO   |   Mac/Linux  ~/vnz-cortes/vnz COMANDO)
   instalar                         instala/atualiza tudo (Python do app, ffmpeg, detector de rosto, baixador)
   pasta [CAMINHO]                  mostra ou muda a pasta onde os cortes prontos são salvos
-  buscar [--termo "gta 6"]         acha lives/vídeos longos recentes de GTA 6 que já acabaram
+  buscar [--termo "algo"]          últimas lives/vídeos dos canais do config ("canais"); com --termo, busca no YouTube
   preparar LINK [--idioma pt]      baixa o áudio, transcreve e marca os trechos mais quentes (candidatos.txt)
-  escolher NOME [--manter 3]       lê momentos.json (escrito pela IA), tira sobreposição e fica com os melhores
-  fazer NOME                       monta os cortes de reação (corte seco, gancho, zoom, legenda, título)
+  escolher NOME [--manter 3]       lê momentos.json (escrito pela IA), tira sobreposição e fica com os de nota 85+
+  fazer NOME                       monta os cortes (corte seco, gancho, comentários, congela, legenda, título):
+                                   NN - TITULO.mp4 (TikTok/Shorts) e NN - TITULO_ig.mp4 (Instagram, tela cheia)
   narrar ROTEIRO.json [--audio F]  monta um vídeo de curiosidade narrado (voz IA ou sua voz) sobre gameplay
   material LINK|ARQUIVO            guarda um vídeo de gameplay/trailer na pasta de material do modo curiosidade
   status                           mostra o que já foi feito hoje e o que está em andamento
+  relatorio                        lê o historico.csv e diz que tipo de momento, gancho e comentário performou melhor
 """
 import argparse
 import csv
 import datetime as dt
 import json
+import math
 import os
 import random
 import re
 import shutil
 import subprocess
 import sys
+import time
 import unicodedata
 from pathlib import Path
 
@@ -41,6 +45,7 @@ YUNET_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/face_detectio
 PACOTES = ["faster-whisper", "opencv-python-headless", "numpy", "yt-dlp[default]", "certifi",
            "static-ffmpeg", "deno", "edge-tts",
            "av<16"]  # av 16+ tirou o metadata_errors que o faster-whisper 1.2 usa (TypeError ao ler o áudio)
+CANAIS_PADRAO = ["https://www.youtube.com/@LOUDCoringa", "https://www.twitch.tv/coringa"]   # LOUD Coringa
 PASTA_PADRAO = r"D:\Criada por mim\Work\GTA 6 Curiosidades" if os.name == "nt" else str(CASA / "prontos")
 
 # ---- tela 1080x1920 e zonas seguras (TikTok/Reels/Shorts cobrem o topo ~220px, a base ~420px e a direita ~140px)
@@ -55,16 +60,21 @@ PAUSA_MAX = 0.45                  # silêncio maior que isso entre falas vira co
 FOLGA = 0.12                      # quanto de respiro fica antes/depois de cada fala
 ZOOM = 1.12                       # zoom de "punch-in" alternado a cada corte (quebra de padrão)
 TROCA_CENA = (2.2, 3.4)           # modo curiosidade: troca de cena a cada 2,2–3,4 s
+DUR_COMENT = 2.0                  # quanto tempo cada comentário do canal fica na tela
+ZOOM_CONGELA = 1.8                # zoom no quadro congelado (na câmera, quando tem)
 
 
 # =============================================================== utilidades
 def cfg():
     padrao = {"pasta_saida": PASTA_PADRAO, "modelo_whisper": "small", "voz": "pt-BR-AntonioNeural",
               "velocidade_voz": "+12%", "marca": "@vnzcortes7", "estilo": "tweet", "nome_canal": "VnZ Cortes",
-              "idioma": "pt", "tema": "gta 6",
-              "vocabulario": "GTA 6, GTA VI, Vice City, Leonida, Lucia, Jason, Rockstar, Port Gellhorn, Grassrivers"}
+              "idioma": "pt", "canais": CANAIS_PADRAO, "hashtags_padrao": "#coringa #loudcoringa #cortes",
+              "versao_ig": True, "desfocar_overlay": True,
+              "vocabulario": "Coringa, LOUD, LOUD Coringa, Victor, chat, live, Twitch, GTA, Free Fire"}
     if CONFIG.exists():
         padrao.update(json.loads(CONFIG.read_text(encoding="utf-8")))
+    if os.environ.get("VNZ_SAIDA"):   # só pra teste: manda os vídeos e o historico.csv pra outra pasta
+        padrao["pasta_saida"] = os.environ["VNZ_SAIDA"]
     return padrao
 
 
@@ -160,12 +170,36 @@ def proximo_numero(pasta):
     return max(nums, default=0) + 1
 
 
+# colunas do historico.csv. Métricas: +1 = quanto maior melhor, -1 = quanto menor melhor (relatorio)
+METRICAS = {"views_tiktok": 1, "views_shorts": 1, "views_reels": 1, "retencao_%": 1,
+            "ig_taxa_pulo": -1, "ig_compartilhamentos": 1, "tt_pct_completo": 1, "tt_origem_paravoce": 1,
+            "yt_visualizado_vs_deslizado": 1, "yt_views_engajadas": 1}
+CAMPOS_HIST = ["data", "arquivo", "modo", "titulo", "fonte", "inicio", "fim", "duracao_s",
+               "tipo", "nota", "gancho", "comentarios", "congela", *METRICAS, "obs"]
+
+
+def ler_historico():
+    """(arquivo, colunas, linhas) do historico.csv; um CSV antigo é reescrito com as colunas novas (sem perder
+    nada: coluna que não conheço vai pro fim)."""
+    arq = Path(cfg()["pasta_saida"]) / "historico.csv"
+    if not arq.exists():
+        return arq, list(CAMPOS_HIST), []
+    with open(arq, encoding="utf-8-sig", newline="") as f:
+        r = csv.DictReader(f, delimiter=";")
+        linhas, cab = list(r), list(r.fieldnames or [])
+    campos = list(CAMPOS_HIST) + [k for k in cab if k and k not in CAMPOS_HIST]
+    if cab != campos:
+        with open(arq, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=campos, delimiter=";", extrasaction="ignore")
+            w.writeheader()
+            w.writerows({k: l.get(k) or "" for k in campos} for l in linhas)
+    return arq, campos, linhas
+
+
 def registrar(linha):
     """historico.csv na pasta de saída: evita repetir tema/trecho e guarda espaço pras métricas."""
-    arq = Path(cfg()["pasta_saida"]) / "historico.csv"
+    arq, campos, _ = ler_historico()
     novo = not arq.exists()
-    campos = ["data", "arquivo", "modo", "titulo", "fonte", "inicio", "fim", "duracao_s",
-              "views_tiktok", "views_shorts", "views_reels", "retencao_%", "obs"]
     with open(arq, "a", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=campos, delimiter=";")
         if novo:
@@ -230,12 +264,21 @@ def pasta(a):
 
 
 # =============================================================== buscar
-def buscar(a):
-    termo = a.termo or cfg().get("tema") or "gta 6"
-    n = a.quantas
+def link_video(v):
+    u = v.get("webpage_url") or v.get("url") or ""
+    if "twitch" in u or "twitch" in str(v.get("ie_key") or "").lower():
+        return u
+    return f"https://www.youtube.com/watch?v={v.get('id')}"
 
-    def procurar(busca):
-        r = subprocess.run(ytdlp() + ["--flat-playlist", "--dump-json", "--no-warnings", busca],
+
+def buscar(a):
+    canais = cfg().get("canais") or []
+    termo = a.termo or "coringa"
+    n = a.quantas
+    avisos = []
+
+    def procurar(busca, extra=()):
+        r = subprocess.run(ytdlp() + ["--flat-playlist", "--dump-json", "--no-warnings", *extra, busca],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         achados = []
         for linha in r.stdout.splitlines():
@@ -250,23 +293,45 @@ def buscar(a):
             achados.append(v)
         return achados
 
-    # 1º: mais recentes; se não vier nada (a busca por data do YouTube às vezes volta vazia), por relevância
-    vistos = procurar(f"ytsearchdate{n * 4}:{termo} live") or procurar(f"ytsearch{n * 4}:{termo} reagindo")
-    vistos.sort(key=lambda v: v.get("view_count") or 0, reverse=True)
+    if canais and not a.termo:
+        # canais do Coringa: primeiro as lives (YouTube /streams, Twitch lives salvas), depois os vídeos
+        lives, videos = [], []
+        for c in canais:
+            c = c.rstrip("/")
+            if "twitch.tv" in c:
+                achou = procurar(f"{c}/videos?filter=archives&sort=time", ["--playlist-end", str(n)])
+                if not achou:
+                    avisos.append(f"Twitch ({c}): nenhuma live salva lá agora; as lives estão no YouTube.")
+                lives += achou
+            else:
+                lives += procurar(f"{c}/streams", ["--playlist-end", str(n)])
+                videos += procurar(f"{c}/videos", ["--playlist-end", str(n)])
+        vistos = lives + videos
+    else:
+        # 1º: mais recentes; se não vier nada (a busca por data do YouTube às vezes volta vazia), por relevância
+        vistos = procurar(f"ytsearchdate{n * 4}:{termo} live") or procurar(f"ytsearch{n * 4}:{termo} reagindo")
+        vistos.sort(key=lambda v: v.get("view_count") or 0, reverse=True)
+    for v in vistos:
+        v["_link"] = link_video(v)
+        v["_canal"] = v.get("channel") or v.get("uploader") or v.get("playlist_uploader") or "LOUD Coringa"
     if getattr(a, "json", False):
-        print(json.dumps([{"titulo": v.get("title"), "canal": v.get("channel") or v.get("uploader"),
-                           "duracao": v.get("duration") or 0, "views": v.get("view_count"),
-                           "url": f"https://www.youtube.com/watch?v={v.get('id')}",
-                           "thumb": f"https://i.ytimg.com/vi/{v.get('id')}/mqdefault.jpg"} for v in vistos[:n]],
+        for x in avisos:
+            print(x, file=sys.stderr)
+        print(json.dumps([{"titulo": v.get("title"), "canal": v["_canal"],
+                           "duracao": v.get("duration") or 0, "views": v.get("view_count"), "url": v["_link"],
+                           "thumb": f"https://i.ytimg.com/vi/{v.get('id')}/mqdefault.jpg" if "youtube" in v["_link"]
+                           else ((v.get("thumbnails") or [{}])[-1].get("url") or "")} for v in vistos[:n * 2]],
                          ensure_ascii=False))
         return
+    for x in avisos:
+        print("aviso:", x)
     if not vistos:
-        print("Não achei nada longo e recente com esse termo. Tente outro termo com --termo.")
+        print("Não achei nada longo e recente. Tente um termo com --termo.")
         return
-    for i, v in enumerate(vistos[:n], 1):
-        print(f"{i}. {v.get('title')}\n   canal: {v.get('channel') or v.get('uploader')} | "
+    for i, v in enumerate(vistos[:n * 2], 1):
+        print(f"{i}. {v.get('title')}\n   canal: {v['_canal']} | "
               f"duração: {hms(v.get('duration') or 0)} | views: {v.get('view_count') or '?'}\n"
-              f"   https://www.youtube.com/watch?v={v.get('id')}")
+              f"   {v['_link']}")
 
 
 # =============================================================== preparar (live → candidatos)
@@ -311,13 +376,17 @@ def whisper(audio, idioma=None, modelo=None, inicio=None, fim=None):
     if inicio is not None:
         kw["clip_timestamps"] = [inicio, fim]
 
+    prompt = cfg().get("vocabulario") or None
+    eco = re.sub(r"\W+", " ", (prompt or "").lower()).strip()[:25]
+
     def transcrever(device, tipo):
         m = WhisperModel(modelo, device=device, compute_type=tipo)
         segs, info = m.transcribe(str(audio), language=idioma, word_timestamps=True, vad_filter=True,
-                                  condition_on_previous_text=False,
-                                  initial_prompt=cfg().get("vocabulario") or None, **kw)
+                                  condition_on_previous_text=False, initial_prompt=prompt, **kw)
         palavras, total, ult = [], info.duration or 1, -1
         for s in segs:
+            if eco and eco in re.sub(r"\W+", " ", s.text.lower()):
+                continue          # em música/silêncio o modelo às vezes "repete" o vocabulário: não é fala
             for w in s.words or []:
                 if w.word.strip():
                     palavras.append((round(w.start, 2), round(w.end, 2), w.word.strip()))
@@ -352,6 +421,95 @@ GATILHOS = re.compile(r"\b(caralho|porra|meu deus|n[aã]o acredito|olha isso|man
                       r"what|oh my god|no way|holy|wtf|bro)\b", re.I)
 
 
+# ---- sinais da plateia: chat do replay, minutagens nos comentários e "mais repetidos" do YouTube
+RE_TEMPO = re.compile(r"(?<![\d:])(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?![\d:])")
+LAG_CHAT = 8                      # o chat reage uns segundos depois do que acontece na live
+
+
+def eh_youtube(info):
+    return "youtube" in str(info.get("extractor_key") or info.get("extractor") or "").lower()
+
+
+def iniciar_sinais(info, pasta, link):
+    """Começa a baixar (em paralelo com a transcrição) o replay do chat, se for live do YouTube, e os ~400
+    comentários mais curtidos. Devolve os processos."""
+    if (pasta / "sinais.json").exists() or not eh_youtube(info):
+        return []
+    quieto = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    procs = []
+    if "live_chat" in (info.get("subtitles") or {}) and not (pasta / "chat.live_chat.json").exists():
+        procs.append(subprocess.Popen(ytdlp() + ["--skip-download", "--write-subs", "--sub-langs", "live_chat",
+                                                 "--no-warnings", "-q", "-o", str(pasta / "chat"), link], **quieto))
+    if not (pasta / "comentarios.info.json").exists():
+        procs.append(subprocess.Popen(ytdlp() + ["--skip-download", "--write-info-json", "--write-comments",
+                                                 "--no-warnings", "-q", "--extractor-args",
+                                                 "youtube:max_comments=400,all,0,0;comment_sort=top",
+                                                 "-o", str(pasta / "comentarios"), link], **quieto))
+    return procs
+
+
+def contar_chat(arq, dur):
+    """Mensagens do chat por segundo da live (lê o arquivo linha a linha: o de uma live de 10 h tem ~60 MB)."""
+    por_seg = [0] * (int(dur) + 120)
+    with open(arq, encoding="utf-8", errors="replace") as f:
+        for linha in f:
+            if "addChatItemAction" not in linha:
+                continue
+            mm = re.search(r'"videoOffsetTimeMsec":\s*"(\d+)"', linha)
+            if mm and int(mm.group(1)) // 1000 < len(por_seg):
+                por_seg[int(mm.group(1)) // 1000] += linha.count('"addChatItemAction"')
+    return por_seg
+
+
+def minutagens(comentarios, dur):
+    """[(segundo, peso)] de cada minutagem citada nos comentários ("1:23:45 kkkk"); peso cresce com as curtidas."""
+    out = []
+    for c in comentarios:
+        peso = round(1 + math.log1p(c.get("like_count") or 0), 2)
+        for h, mi, se in RE_TEMPO.findall(c.get("text") or ""):
+            t = int(h or 0) * 3600 + int(mi) * 60 + int(se)
+            if int(se) < 60 and 0 < t <= dur:
+                out.append([t, peso])
+    return out
+
+
+def juntar_sinais(info, pasta, procs, espera=900):
+    """Espera os downloads (até 15 min depois da transcrição) e resume tudo em sinais.json."""
+    arq = pasta / "sinais.json"
+    if arq.exists():
+        return json.loads(arq.read_text(encoding="utf-8"))
+    out = {"chat": [], "citados": [], "calor": info.get("heatmap") or [], "avisos": []}
+    if procs and any(pr.poll() is None for pr in procs):
+        print("   esperando o chat/comentários terminarem de baixar…", flush=True)
+    limite, cortado = time.time() + espera, False
+    for pr in procs:
+        try:
+            pr.wait(timeout=max(1, limite - time.time()))
+        except subprocess.TimeoutExpired:
+            pr.kill()
+            cortado = True
+    dur = info.get("duration") or 0
+    if not eh_youtube(info):
+        out["avisos"].append("fonte fora do YouTube (Twitch etc.): sem chat e sem comentários, segui só com o "
+                             "áudio e a fala")
+    else:
+        f = pasta / "chat.live_chat.json"
+        if f.exists():
+            out["chat"] = contar_chat(f, dur)
+        elif "live_chat" in (info.get("subtitles") or {}):
+            out["avisos"].append("não consegui baixar o chat do replay; segui sem ele")
+        else:
+            out["avisos"].append("sem replay do chat (vídeo normal, não é live)")
+        j = pasta / "comentarios.info.json"
+        if j.exists():
+            out["citados"] = minutagens(json.loads(j.read_text(encoding="utf-8")).get("comments") or [], dur)
+        if cortado:
+            out["avisos"].append("chat/comentários demoraram demais e ficaram de fora (rode preparar de novo)")
+    if not cortado:
+        arq.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
 def preparar(a):
     garantir_ffmpeg()
     info = info_video(a.link)
@@ -363,6 +521,9 @@ def preparar(a):
         or info.get("uploader"), "id": info.get("id"), "duracao": info.get("duration")}, ensure_ascii=False,
         indent=2), encoding="utf-8")
     print(f"Live: {info.get('title')}  ({hms(info.get('duration') or 0)})\nNOME: {nome}")
+    procs = iniciar_sinais(info, pasta, a.link)
+    if procs:
+        print("   baixando o chat do replay e os comentários em paralelo…", flush=True)
     audio = next(iter(pasta.glob("audio.*")), None)
     if not audio:
         print("1/3 baixando só o áudio…", flush=True)
@@ -376,10 +537,39 @@ def preparar(a):
         trans.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
     palavras = [tuple(x) for x in json.loads(trans.read_text(encoding="utf-8"))]
     print("3/3 achando os picos de reação…", flush=True)
+    sinais = juntar_sinais(info, pasta, procs)
+    for x in sinais.get("avisos", []):
+        print("aviso:", x, flush=True)
     db = volume_por_segundo(audio)
     import numpy as np
     base = float(np.median(db)) if db else -30
     fr = frases(palavras)
+    chat, citados, repet = sinais.get("chat") or [], sinais.get("citados") or [], sinais.get("calor") or []
+
+    def chat_em(ini, fim):
+        return sum(chat[max(0, int(ini) + LAG_CHAT):max(0, int(fim) + LAG_CHAT)])
+
+    janelas = [chat_em(i, i + 60) for i in range(0, max(1, len(db) - 30), 15)] if chat else []
+    taxa = float(np.median([x for x in janelas if x > 0] or [0])) / 60
+
+    def ritmo_chat(ini, fim):
+        """quantas vezes o chat está mais rápido que o normal logo depois desse trecho"""
+        fim = max(fim, ini + 15)
+        return chat_em(ini, fim) / (fim - ini) / taxa if taxa else 0.0
+
+    def citado(ini, fim):
+        return [p for t, p in citados if ini - 10 <= t <= fim + 5]
+
+    def mais_repetido(ini, fim):
+        return max([h.get("value") or 0 for h in repet if h["end_time"] > ini and h["start_time"] < fim] or [0])
+
+    def etiquetas(ini, fim):
+        t, r, c = "", ritmo_chat(ini, fim), citado(ini, fim)
+        if r >= 2:
+            t += f" [CHAT x{r:.0f}]"
+        if c:
+            t += f" [CITADO {len(c)}x]"
+        return t
 
     def marca(s, e):
         trecho = db[int(s):int(e) + 1] or [base]
@@ -395,7 +585,9 @@ def preparar(a):
         n_pal = sum(len(f[2].split()) for f in jan)
         alto = max(db[ini:fim] or [base]) - base
         grit = sum(len(GATILHOS.findall(f[2])) for f in jan)
-        calor.append((alto * 1.0 + n_pal / 25 + grit * 2.5, ini))
+        plateia = (min(10, max(0, (ritmo_chat(ini, fim) - 1) * 4)) + min(12, 1.5 * sum(citado(ini, fim)))
+                   + 6 * mais_repetido(ini, fim))
+        calor.append((alto * 1.0 + n_pal / 25 + grit * 2.5 + plateia, ini))
     calor.sort(reverse=True)
     escolhidas = []
     for nota, ini in calor:
@@ -404,21 +596,28 @@ def preparar(a):
         if len(escolhidas) >= a.trechos:
             break
     linhas = [f"# {info.get('title')} | {info.get('channel') or info.get('uploader')} | {a.link}",
-              "# [ALTO +XdB] = bem mais alto que o normal da live (grito, susto, surto)", ""]
+              "# [ALTO +XdB] = bem mais alto que o normal da live (grito, susto, surto)",
+              "# [CHAT xN] = o chat ficou N vezes mais rápido logo depois dessa fala (a plateia reagiu)",
+              "# [CITADO Nx] = esse minuto foi citado N vezes nos comentários do vídeo",
+              *[f"# aviso: {x}" for x in sinais.get("avisos", [])], ""]
     for k, ini in enumerate(sorted(escolhidas), 1):
         s, e = max(0, ini - 45), ini + 105
-        linhas.append(f"===== TRECHO {k}  ({hms(s)} – {hms(e)}) =====")
+        extra = f" chat x{ritmo_chat(ini, ini + 60):.1f}" if chat else ""
+        extra += f" | citado {len(citado(s, e))}x" if citados else ""
+        extra += f" | mais repetido {mais_repetido(s, e):.0%}" if repet else ""
+        linhas.append(f"===== TRECHO {k}  ({hms(s)} – {hms(e)}){extra} =====")
         for f in fr:
             if s <= f[0] < e:
                 alto = marca(f[0], f[1])
                 tag = f" [ALTO +{alto:.0f}dB]" if alto >= 8 else ""
-                linhas.append(f"[{hms(f[0])}]{tag} {f[2]}")
+                linhas.append(f"[{hms(f[0])}]{tag}{etiquetas(f[0], f[1])} {f[2]}")
         linhas.append("")
     (pasta / "candidatos.txt").write_text("\n".join(linhas), encoding="utf-8")
     # transcrição completa em blocos de 10 min, para quem quiser ler a live inteira
     (pasta / "blocos").mkdir(exist_ok=True)
     for b in range(0, max(1, dur), 600):
-        txt = [f"[{hms(f[0])}]{' [ALTO +%ddB]' % marca(f[0], f[1]) if marca(f[0], f[1]) >= 8 else ''} {f[2]}"
+        txt = [f"[{hms(f[0])}]{' [ALTO +%ddB]' % marca(f[0], f[1]) if marca(f[0], f[1]) >= 8 else ''}"
+               f"{etiquetas(f[0], f[1])} {f[2]}"
                for f in fr if b <= f[0] < b + 600]
         (pasta / "blocos" / f"bloco_{b // 600:02d}.txt").write_text("\n".join(txt), encoding="utf-8")
     print(f"\nPRONTO PRA ESCOLHER\nLeia: {pasta / 'candidatos.txt'}\nEscreva: {pasta / 'momentos.json'}")
@@ -439,10 +638,10 @@ def escolher(a):
         except (KeyError, ValueError):
             continue
         d = m["_e"] - m["_s"]
-        if d < 8 or d > 180 or int(m.get("nota", 0)) < 60 or not m.get("titulo"):
+        if d < 8 or d > 180 or int(m.get("nota") or 0) < a.nota_min or not m.get("titulo"):
             continue
         bons.append(m)
-    bons.sort(key=lambda m: -int(m.get("nota", 0)))
+    bons.sort(key=lambda m: -int(m.get("nota") or 0))
     final = []
     for m in bons:
         if all(m["_e"] <= f["_s"] or m["_s"] >= f["_e"] for f in final):
@@ -455,6 +654,12 @@ def escolher(a):
     print(f"Fiquei com {len(final)} de {len(ms)} momentos:")
     for i, m in enumerate(final, 1):
         print(f"  {i}. [{m['inicio']}–{m['fim']}] nota {m.get('nota')} — {m['titulo']}")
+    if len(final) < a.manter:
+        print(f"\nSó {len(final)} momento(s) com nota {a.nota_min} ou mais: vou entregar menos que {a.manter} "
+              f"(qualidade antes de volume).")
+    if not final:
+        print("NADA PRA FAZER: nenhum momento bom o bastante nessa live. Tente outra (buscar).")
+        sys.exit(3)
     print("\nPRONTO PRA FAZER")
 
 
@@ -505,7 +710,11 @@ def cortes_secos(palavras, s, e, db, passo):
 def remapear(palavras, segmentos):
     """Leva os tempos das palavras para a linha do tempo do vídeo editado."""
     out, o = [], 0.0
-    for a, b in segmentos:
+    for sg in segmentos:
+        if len(sg) == 3:          # congela: ninguém fala, só o tempo anda
+            o += sg[2] + 1 / 30
+            continue
+        a, b = sg
         for w in palavras:
             if a <= w[0] < b:
                 out.append((o + w[0] - a, o + min(w[1], b) - a, w[2]))
@@ -539,11 +748,26 @@ def quebrar_titulo(titulo, max_ch=20):
     return "\\N".join(l.replace("\u00a0", " ") for l in linhas)
 
 
-def escrever_ass(caminho, titulo, palavras, dur, y_leg, destaques=(), marca="", y_titulo=Y_TITULO, tweet=None):
+def quebrar_comentario(txt, max_ch=24):
+    """Comentário do canal em até 2 linhas equilibradas."""
+    t = _limpo(txt)
+    if len(t) <= max_ch:
+        return t
+    pal, meio = t.split(), len(t) / 2
+    linha, resto = "", list(pal)
+    while resto and len(linha) + len(resto[0]) / 2 < meio:
+        linha = f"{linha} {resto.pop(0)}".strip()
+    return f"{linha}\\N{' '.join(resto)}" if linha and resto else t
+
+
+def escrever_ass(caminho, titulo, palavras, dur, y_leg, destaques=(), marca="", y_titulo=Y_TITULO, tweet=None,
+                 comentarios=(), congela=None):
     """Título-gancho fixo no topo (zona segura) + legenda de 1–3 palavras com a palavra falada em amarelo e
     um 'pop' de escala. Palavras de destaque (números, nomes) ficam verdes e maiores.
     tweet = {geo, topo_jogo, fonte, nome}: cabeçalho de tweet, título em frase normal, @ no topo do jogo e
-    barra amarela de progresso na base do cartão."""
+    barra amarela de progresso na base do cartão.
+    comentarios = [(ini, fim, texto, y)]: opinião do canal numa caixa branca estilo meme (camada original).
+    congela = (ini, fim, texto, y): texto grande amarelo no quadro congelado, com um flash branco na entrada."""
     dest = {d.lower() for d in destaques}
     tam_leg = 72 if tweet else 92
     linhas = [
@@ -559,6 +783,11 @@ def escrever_ass(caminho, titulo, palavras, dur, y_leg, destaques=(), marca="", 
         "0,0,1,8,4,5,90,150,0,1",
         "Style: Marca,Montserrat ExtraBold,30,&H60FFFFFF,&H60FFFFFF,&H90000000,&H00000000,0,0,0,0,100,100,2,0,1,"
         "2,0,8,0,0,0,1",
+        # caixa branca (BorderStyle 3 = caixa opaca na cor do contorno) com texto preto: cara de meme
+        "Style: Coment,Montserrat ExtraBold,50,&H00141414,&H00141414,&H00FFFFFF,&H78000000,0,0,0,0,100,100,0,0,3,"
+        "14,5,5,0,0,0,1",
+        "Style: Cong,Montserrat ExtraBold,100,&H0000E1FF,&H0000E1FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,"
+        "10,6,5,0,0,0,1",
     ]
     if tweet:
         f = tweet["fonte"]
@@ -623,6 +852,20 @@ def escrever_ass(caminho, titulo, palavras, dur, y_leg, destaques=(), marca="", 
             pop = "\\fscx112\\fscy112\\t(0,90,\\fscx100\\fscy100)" if k == 0 else ""
             linhas.append(f"Dialogue: 0,{_t(s)},{_t(max(fim, s + 0.08))},Leg,,0,0,0,,"
                           f"{{\\an5\\pos(525,{y_leg}){pop}}}{' '.join(partes)}")
+    for k, (ini, fim, txt, y) in enumerate(comentarios):
+        rot = 3 if k % 2 == 0 else -3     # levemente torto, alternando: cara de "colado" por cima
+        linhas.append(f"Dialogue: 4,{_t(ini)},{_t(fim)},Coment,,0,0,0,,"
+                      f"{{\\an5\\pos(525,{int(y)})\\frz{rot}\\fscx130\\fscy130\\t(0,140,\\fscx100\\fscy100)"
+                      f"\\fad(0,160)}}{quebrar_comentario(txt)}")
+    if congela:
+        ini, fim, txt, y = congela
+        linhas.append(f"Dialogue: 6,{_t(ini)},{_t(min(fim, ini + 0.25))},Leg,,0,0,0,,"
+                      f"{{\\an7\\pos(0,0)\\bord0\\shad0\\1c&HFFFFFF&\\alpha&H30&\\t(0,230,\\alpha&HFF&)\\p1}}"
+                      f"m 0 0 l {L} 0 {L} {A} 0 {A}{{\\p0}}")
+        if txt:
+            linhas.append(f"Dialogue: 5,{_t(ini)},{_t(fim)},Cong,,0,0,0,,"
+                          f"{{\\an5\\pos(525,{int(y)})\\fscx150\\fscy150\\t(0,160,\\fscx100\\fscy100)}}"
+                          f"{quebrar_comentario(txt.upper(), 16)}")
     Path(caminho).write_text("\n".join(linhas) + "\n", encoding="utf-8")
 
 
@@ -743,12 +986,14 @@ def moldura_tweet(geo, destino):
 
 
 def analisar_tela(video, rosto):
-    """Acha (1) a caixa da câmera do streamer e (2) as faixas pretas de cima/baixo do vídeo.
+    """Acha (1) a caixa da câmera do streamer, (2) as faixas pretas de cima/baixo do vídeo e (3) os overlays
+    fixos de terceiros fora da câmera (logo da Twitch/Kick, patrocinador, QR code) pra desfocar.
 
     A borda da caixa da câmera é uma linha que fica PARADA o vídeo todo, enquanto jogo e streamer mudam. Então:
     pega 16 quadros, calcula as bordas de cada um e fica só com as que aparecem em todos (mínimo). Do rosto pra
     fora, a primeira linha fixa forte em cada direção é a borda da caixa.
-    Devolve {"cam": (x, y, w, h) ou None, "y0": topo do conteúdo, "y1": base do conteúdo} em pixels do vídeo."""
+    Devolve {"cam": (x, y, w, h) ou None, "y0": topo do conteúdo, "y1": base do conteúdo,
+    "logos": [(x, y, w, h)]} em pixels do vídeo."""
     import cv2
     import numpy as np
     cap = cv2.VideoCapture(str(video))
@@ -762,7 +1007,7 @@ def analisar_tela(video, rosto):
         if ok:
             qs.append(cv2.cvtColor(cv2.resize(q, (960, int(H * esc))), cv2.COLOR_BGR2GRAY).astype(np.float32))
     cap.release()
-    out = {"cam": None, "y0": 0, "y1": H}
+    out = {"cam": None, "y0": 0, "y1": H, "logos": []}
     if len(qs) < 6:
         return out
     pilha = np.stack(qs)
@@ -776,8 +1021,18 @@ def analisar_tela(video, rosto):
     while y1 > h * 3 // 4 and escura[y1 - 1]:
         y1 -= 1
     out["y0"], out["y1"] = int(y0 / esc), int(y1 / esc)
-    if rosto is None:
-        return out
+    if rosto is not None:
+        out["cam"] = caixa_camera(qs, rosto, esc, y0, y1)
+    out["logos"] = achar_logos(pilha, qs, rosto, out["cam"], esc, y0, y1)
+    return out
+
+
+def caixa_camera(qs, rosto, esc, y0, y1):
+    """Do rosto pra fora, a primeira linha fixa forte em cada direção é a borda da caixa da câmera.
+    Devolve (x, y, w, h) em pixels do vídeo, ou None."""
+    import cv2
+    import numpy as np
+    h, w = qs[0].shape
     vert = np.min([np.abs(cv2.Sobel(q, cv2.CV_32F, 1, 0, ksize=3)) for q in qs], axis=0)
     hor = np.min([np.abs(cv2.Sobel(q, cv2.CV_32F, 0, 1, ksize=3)) for q in qs], axis=0)
     fx, fy, fw, fh = [v * esc for v in rosto]
@@ -807,10 +1062,68 @@ def analisar_tela(video, rosto):
     # sanidade: caixa contém o rosto, nem minúscula nem a tela toda, formato de câmera
     if (bw * bh < 0.03 * w * h or bw * bh > 0.6 * w * h or not 0.6 < bw / max(bh, 1) < 2.6
             or not (esq < cx < dir_ and topo < cy < base)):
-        return out
+        return None
     m = 3  # tira a própria linha da borda
-    out["cam"] = (int((esq + m) / esc), int((topo + m) / esc), int((bw - 2 * m) / esc), int((bh - 2 * m) / esc))
-    return out
+    return (int((esq + m) / esc), int((topo + m) / esc), int((bw - 2 * m) / esc), int((bh - 2 * m) / esc))
+
+
+def achar_logos(pilha, qs, rosto, cam, esc, y0, y1):
+    """Overlay de terceiros (logo da Twitch/Kick, patrocinador, QR code) é o que fica IGUAL nos 16 quadros e tem
+    desenho (borda forte), enquanto jogo e pessoa mudam. Fica só com manchas pequenas, perto da borda da tela e
+    fora da câmera. Se a cena inteira é parada (câmera fixa, podcast), não dá pra separar: não desfoca nada.
+    Limite: HUD fixo do jogo (minimapa) também é parado e pode entrar. Devolve [(x, y, w, h)] em pixels do vídeo."""
+    import cv2
+    import numpy as np
+    h, w = pilha.shape[1:]
+    desvio = pilha.std(axis=0)
+    borda = np.min([cv2.magnitude(cv2.Sobel(q, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(q, cv2.CV_32F, 0, 1, ksize=3))
+                    for q in qs], axis=0)
+    fixo = ((desvio < 6) & (borda > 60)).astype(np.uint8) * 255
+    fixo[:y0], fixo[y1:] = 0, 0
+    if cam:   # a caixa achada às vezes é menor que a câmera de verdade: a parede atrás dele também é "parada"
+        x, y, cw, ch = [int(v * esc) for v in cam]
+        fx_, fy_ = int(cw * 0.3) + 8, int(ch * 0.2) + 8
+        fixo[max(0, y - fy_):y + ch + fy_, max(0, x - fx_):x + cw + fx_] = 0
+    elif rosto is not None:
+        fx, fy, fw, fh = [int(v * esc) for v in rosto]
+        fixo[max(0, fy - fh):fy + 2 * fh, max(0, fx - fw):fx + 2 * fw] = 0
+    altura = max(1, y1 - y0)
+    if (fixo > 0).sum() / (w * altura) > 0.06:
+        return []
+    junto = cv2.morphologyEx(fixo, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(junto)
+    achados = []
+    for k in range(1, n):
+        x, y, bw, bh, area = [int(v) for v in stats[k]]
+        if not 0.0003 * w * altura < bw * bh < 0.04 * w * altura or min(bw, bh) < 8:
+            continue                                  # pontinho, linha (borda de caixa) ou bloco grande demais
+        if area / (bw * bh) < 0.25:
+            continue                                  # caixa quase vazia = linhas soltas, não um logo
+        if not (x < 0.18 * w or x + bw > 0.82 * w or y < y0 + 0.18 * altura or y + bh > y1 - 0.18 * altura):
+            continue                                  # logo de overlay fica no canto/borda, não no meio
+        achados.append((bw * bh, x, y, bw, bh))
+    achados.sort(reverse=True)
+    m = 6
+    return [(int(max(0, x - m) / esc), int(max(0, y - m) / esc), int((bw + 2 * m) / esc), int((bh + 2 * m) / esc))
+            for _, x, y, bw, bh in achados[:4]]
+
+
+def filtro_desfoque(caixas, W, H, entrada="[0:v]"):
+    """Pixeliza + desfoca as áreas de logo de terceiros antes do layout. Devolve (filtro, saída)."""
+    caixas = [(min(_par(x), W - 2), min(_par(y), H - 2)) + (w, h) for x, y, w, h in caixas]
+    caixas = [(x, y, _par(min(w, W - x)), _par(min(h, H - y))) for x, y, w, h in caixas]
+    if not caixas:
+        return "", entrada
+    n = len(caixas)
+    partes = [f"{entrada}split={n + 1}[dz0]" + "".join(f"[dl{k}]" for k in range(n))]
+    atual = "[dz0]"
+    for k, (x, y, w, h) in enumerate(caixas):
+        partes.append(f"[dl{k}]crop={w}:{h}:{x}:{y},scale={_par(w / 16)}:{_par(h / 16)},"
+                      f"scale={w}:{h}:flags=bicubic,gblur=sigma=6[db{k}]")
+        prox = "[src]" if k == n - 1 else f"[dz{k + 1}]"
+        partes.append(f"{atual}[db{k}]overlay={x}:{y}{prox}")
+        atual = prox
+    return ";".join(partes), "[src]"
 
 
 def filtro_tweet(W, H, rosto, geo, tela=None, entrada="[0:v]", saida="[base]"):
@@ -857,16 +1170,30 @@ def fontes_tweet(pasta_fontes):
     return "Segoe UI" if (Path(pasta_fontes) / "segoeui.ttf").exists() else "Montserrat ExtraBold"
 
 
-def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0, tweet=None):
+def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0, tweet=None, foco=None):
     """Corta os pedaços, alterna zoom (punch-in) a cada corte, junta, põe legenda e normaliza o áudio.
-    tweet = (geo, moldura.png): o zoom mexe só no cartão, que depois vai pra tela branca com a moldura por cima."""
+    tweet = (geo, moldura.png): o zoom mexe só no cartão, que depois vai pra tela branca com a moldura por cima.
+    Segmento (p, p, dur) = congela: 1 quadro parado em p, zoom forte na reação (foco = y da câmera), sem som."""
     filtro_base = layout[0]
     bw, bh = (tweet[0]["w"], tweet[0]["h"]) if tweet else (L, A)
     n = len(segmentos)
     partes = [filtro_base, f"[base]split={n}" + "".join(f"[v{i}]" for i in range(n)),
               f"[0:a]aresample=48000,asplit={n}" + "".join(f"[a{i}]" for i in range(n))]
     cat = ""
-    for i, (a, b) in enumerate(segmentos):
+    for i, sg in enumerate(segmentos):
+        if len(sg) == 3:
+            p, _, dc = sg
+            cw, ch = _par(bw / ZOOM_CONGELA), _par(bh / ZOOM_CONGELA)
+            cy = bh / 2 if foco is None else foco
+            y = _par(min(max(cy - ch / 2, 0), bh - ch)) if bh > ch else 0
+            partes.append(f"[v{i}]trim=start={p:.3f}:duration=0.2,setpts=PTS-STARTPTS,fps=30,trim=end_frame=1,"
+                          f"crop={cw}:{ch}:{_par((bw - cw) / 2)}:{y},scale={bw}:{bh},"
+                          f"eq=saturation=1.3:contrast=1.1,setsar=1,tpad=stop_mode=clone:stop_duration={dc:.3f}[vv{i}]")
+            partes.append(f"[a{i}]atrim=start={p:.3f}:duration=0.05,asetpts=PTS-STARTPTS,volume=0,"
+                          f"apad=whole_dur={dc + 1 / 30:.3f}[aa{i}]")
+            cat += f"[vv{i}][aa{i}]"
+            continue
+        a, b = sg
         z = ""
         if i % 2 == 1:
             z = f",crop=iw/{ZOOM}:ih/{ZOOM},scale={bw}:{bh}"
@@ -924,15 +1251,113 @@ def frase(t):
     return re.sub(r"\bgta\b", "GTA", t, flags=re.I)
 
 
-def texto_post(m, credito):
-    gta = "gta" in (cfg().get("tema") or "").lower()
-    tags = m.get("hashtags") or ("#gta6 #gtavi #gta6trailer #cortes #streamer" if gta else "#cortes #streamer #lives")
-    if gta and "#gta6" not in tags:
-        tags = "#gta6 " + tags
-    return (f"TÍTULO (YouTube Shorts, até 100 letras):\n{m.get('titulo_youtube') or frase(m['titulo'])} #shorts\n\n"
+def texto_post(m, credito, arquivos=None, obrigatoria="#coringa"):
+    """Texto do .txt. arquivos = {"tiktok_shorts": nome, "instagram": nome}: diz qual arquivo vai em qual rede."""
+    tags = m.get("hashtags") or cfg().get("hashtags_padrao") or "#coringa #loudcoringa #cortes"
+    tags = " ".join(dict.fromkeys(t for t in tags.split() if t.lower() != "#gta6trailer"))
+    if obrigatoria and obrigatoria not in tags.lower().split():
+        tags = f"{obrigatoria} {tags}"
+    topo = ""
+    if arquivos:
+        topo = (f"ARQUIVOS:\n• TikTok e YouTube Shorts → {arquivos['tiktok_shorts']}\n"
+                + (f"• Instagram Reels → {arquivos['instagram']} (tela cheia, sem borda)\n" if arquivos.get("instagram")
+                   else "") + "\n")
+    return (f"{topo}TÍTULO (YouTube Shorts, até 100 letras):\n{m.get('titulo_youtube') or frase(m['titulo'])} #shorts\n\n"
             f"LEGENDA (TikTok / Reels):\n{m.get('post') or frase(m['titulo'])}\n\n"
             f"PERGUNTA PRA FIXAR NOS COMENTÁRIOS:\n{m.get('pergunta') or 'O que você achou? Comenta aí 👇'}\n\n"
             f"HASHTAGS:\n{tags}\n\n{credito}\n🔔 Segue o @vnzcortes7 pra mais cortes\n")
+
+
+# ---- camada original: comentários do canal e congela, na linha do tempo do vídeo editado
+def tempo_no_bruto(v, s, off):
+    """'em' do momentos.json → segundos dentro do trecho baixado. Aceita o tempo da live ("01:12:10", o mesmo do
+    candidatos.txt) ou, se for menor que o início do corte, o tempo dentro do corte ("00:05")."""
+    t = seg(v)
+    if t < s - 1:
+        t += s
+    return t - off
+
+
+def no_editado(t, segmentos, flash):
+    """Tempo do trecho bruto → tempo no vídeo editado (depois dos cortes secos, do gancho e do congela)."""
+    o = 0.0
+    for k, sg in enumerate(segmentos):
+        if len(sg) == 3:
+            o += sg[2] + 1 / 30
+            continue
+        a, b = sg
+        if k >= flash and t < b:
+            return o + max(0.0, t - a)
+        o += b - a
+    return None
+
+
+def inserir_congela(segmentos, flash, p, dur):
+    """Parte o segmento que contém p e põe um congela (p, p, dur) no meio. Não mexe no gancho."""
+    out, feito = [], False
+    for k, sg in enumerate(segmentos):
+        a, b = sg
+        if not feito and k >= flash and p < b - 0.25:
+            pp = max(p, a)
+            if pp - a > 0.05:
+                out.append((a, pp))
+            out.append((pp, pp, dur))
+            out.append((pp, b))
+            feito = True
+        else:
+            out.append(sg)
+    return out, feito
+
+
+def janela_congela(segmentos):
+    o = 0.0
+    for sg in segmentos:
+        if len(sg) == 3:
+            return o, o + sg[2] + 1 / 30
+        o += sg[1] - sg[0]
+    return None
+
+
+def tempos_comentarios(m, segmentos, flash, s, e, off, dur):
+    """[(ini, fim, texto)] dos comentários: ~2 s cada, sem cobrir o gancho, o congela nem um ao outro. Máx. 3."""
+    jc = janela_congela(segmentos)
+    livre = segmentos[0][1] - segmentos[0][0] if flash else 0.0
+    out = []
+    for cm in sorted((x for x in m.get("comentarios") or [] if x.get("texto") and x.get("em") is not None),
+                     key=lambda x: seg(x["em"])):
+        tb = tempo_no_bruto(cm["em"], s, off)
+        t = no_editado(tb, segmentos, flash)
+        if t is None and tb <= e - off + 1:     # depois da última fala, mas dentro do corte: fecha o vídeo
+            t = dur - DUR_COMENT - 0.1
+        if t is None or tb < s - off - 1:
+            print(f"   (comentário fora do corte, pulei: {cm['texto']})", flush=True)
+            continue
+        ini = max(t, livre)
+        if jc and ini < jc[1] and ini + DUR_COMENT > jc[0]:
+            ini = jc[1] + 0.1
+        fim = min(ini + DUR_COMENT, dur - 0.05)
+        if fim - ini < 0.8:
+            continue
+        out.append((ini, fim, cm["texto"]))
+        livre = fim + 0.3
+    return out[:3]
+
+
+def tipo_gancho(titulo, flash):
+    """Fórmula do título (pro relatório): nome / número / negação / pergunta / afirmação (+flash)."""
+    t = frase(titulo).lower()
+    p4 = t.split()[:4]
+    if "?" in t:
+        f = "pergunta"
+    elif re.search(r"\d", " ".join(p4)):
+        f = "número"
+    elif any(x in ("não", "nao", "ninguém", "ninguem", "nunca", "nem") for x in p4):
+        f = "negação"
+    elif p4 and p4[0] in ("coringa", "loud"):
+        f = "nome"
+    else:
+        f = "afirmação"
+    return f + ("+flash" if flash else "")
 
 
 def fazer(a):
@@ -946,6 +1371,7 @@ def fazer(a):
     saida_dia = pasta_do_dia()
     c = cfg()
     estilo = getattr(a, "estilo", None) or c.get("estilo", "tweet")
+    versao_ig = estilo == "tweet" and c.get("versao_ig", True)
     fonte_tw = fontes_tweet(pasta / "fontes") if estilo == "tweet" else None
     for i, m in enumerate(escolhidos, 1):
         s, e = seg(m["inicio"]), seg(m["fim"])
@@ -969,37 +1395,58 @@ def fazer(a):
         if gs is not None:
             segmentos = [(gs - off, ge - off)] + segmentos
             flash = 1
+        cong = m.get("congela") or {}
+        if cong.get("em") is not None:
+            dc = min(2.5, max(0.5, float(cong.get("dur") or 1.0)))
+            segmentos, ok = inserir_congela(segmentos, flash, tempo_no_bruto(cong["em"], s, off), dc)
+            if not ok:
+                print("   (congela fora do corte, pulei)", flush=True)
         pal_edit, dur = remapear(palavras, segmentos)
+        jc = janela_congela(segmentos)
+        coments = tempos_comentarios(m, segmentos, flash, s, e, off, dur)
         W, H, rosto = achar_camera(bruto)
-        ass = pasta / f"legenda_{i:02d}.ass"
-        if estilo == "tweet":
-            geo = geo_tweet(m["titulo"])
-            moldura = f"moldura_{i:02d}.png"
-            moldura_tweet(geo, pasta / moldura)
-            tela = analisar_tela(bruto, rosto)
-            print(f"   câmera: {'caixa ' + str(tela['cam']) if tela['cam'] else 'pelo rosto'}; "
-                  f"conteúdo y {tela['y0']}–{tela['y1']}", flush=True)
-            layout = filtro_tweet(W, H, rosto, geo, tela)
-            escrever_ass(ass, m["titulo"], pal_edit, dur, layout[1], m.get("destaques", []), c.get("marca", ""),
-                         tweet={"geo": geo, "topo_jogo": layout[2], "fonte": fonte_tw, "nome": c.get("nome_canal")})
-            tweet = (geo, moldura)
-        else:
-            layout = filtro_layout(W, H, rosto)
-            escrever_ass(ass, m["titulo"], pal_edit, dur, layout[1],
-                         m.get("destaques", []), c.get("marca", ""), layout[2])
-            tweet = None
+        tela = analisar_tela(bruto, rosto)
+        logos = tela["logos"] if c.get("desfocar_overlay", True) else []
+        pre, ent = filtro_desfoque(logos, W, H)
+        print(f"   câmera: {'caixa ' + str(tela['cam']) if tela['cam'] else 'pelo rosto' if rosto is not None else 'não tem'};"
+              f" conteúdo y {tela['y0']}–{tela['y1']}; logos desfocados: {logos or 'nenhum'}", flush=True)
         n = proximo_numero(saida_dia)
         base = f"{n:02d} - {nome_arquivo(m['titulo'])}"
-        mp4 = saida_dia / f"{base}.mp4"
-        print(f"   montando ({dur:.0f}s, {len(segmentos)} cortes secos, estilo {estilo}, "
-              f"{'câmera em cima' if rosto is not None else 'jogo no meio'})…", flush=True)
-        montar(bruto.name, segmentos, ass.name, mp4, layout, pasta, flash, tweet)
-        credito = f"🎥 Créditos: {info.get('canal')} — {info.get('url')}&t={int(s)}s"
-        (saida_dia / f"{base}.txt").write_text(texto_post(m, credito), encoding="utf-8")
-        registrar({"data": dt.date.today().isoformat(), "arquivo": mp4.name, "modo": "reacao",
+        versoes = [(estilo, f"{base}.mp4")] + ([("classico", f"{base}_ig.mp4")] if versao_ig else [])
+        for est, nome_mp4 in versoes:
+            suf = "_ig" if nome_mp4.endswith("_ig.mp4") else ""
+            ass = pasta / f"legenda_{i:02d}{suf}.ass"
+            if est == "tweet":
+                geo = geo_tweet(m["titulo"])
+                moldura = f"moldura_{i:02d}.png"
+                moldura_tweet(geo, pasta / moldura)
+                layout = filtro_tweet(W, H, rosto, geo, tela, entrada=ent)
+                foco = geo["cam_h"] / 2 if rosto is not None else None
+                y_com = layout[2] - 70 if rosto is not None else geo["y"] + 170
+                extra = {"tweet": {"geo": geo, "topo_jogo": layout[2], "fonte": fonte_tw, "nome": c.get("nome_canal")}}
+                tweet = (geo, moldura)
+            else:
+                layout = filtro_layout(W, H, rosto, entrada=ent)
+                foco = CAM_H / 2 if rosto is not None else None
+                y_com = CAM_H + 300 if rosto is not None else 600   # entre o título (y=700) e a legenda
+                extra = {"y_titulo": layout[2]}
+                tweet = None
+            layout = ((pre + ";" if pre else "") + layout[0], layout[1], layout[2])
+            escrever_ass(ass, m["titulo"], pal_edit, dur, layout[1], m.get("destaques", []), c.get("marca", ""),
+                         comentarios=[(x, y, t, y_com) for x, y, t in coments],
+                         congela=(jc[0], jc[1], cong.get("texto") or "", layout[1]) if jc else None, **extra)
+            print(f"   montando {nome_mp4} ({dur:.0f}s, {len(segmentos)} pedaços, estilo {est}, "
+                  f"{len(coments)} comentário(s){', congela' if jc else ''})…", flush=True)
+            montar(bruto.name, segmentos, ass.name, saida_dia / nome_mp4, layout, pasta, flash, tweet, foco)
+            print(f"   ✓ {saida_dia / nome_mp4}")
+        credito = f"🎥 Créditos: {info.get('canal')} — {info.get('url')}{'&' if '?' in info.get('url', '') else '?'}t={int(s)}s"
+        arquivos = {"tiktok_shorts": versoes[0][1], "instagram": versoes[1][1] if versao_ig else versoes[0][1]}
+        (saida_dia / f"{base}.txt").write_text(texto_post(m, credito, arquivos), encoding="utf-8")
+        registrar({"data": dt.date.today().isoformat(), "arquivo": versoes[0][1], "modo": "reacao",
                    "titulo": m["titulo"], "fonte": info.get("url"), "inicio": m["inicio"], "fim": m["fim"],
-                   "duracao_s": round(dur)})
-        print(f"   ✓ {mp4}")
+                   "duracao_s": round(dur), "tipo": m.get("tipo", ""), "nota": m.get("nota", ""),
+                   "gancho": tipo_gancho(m["titulo"], flash), "comentarios": " | ".join(t for _, _, t in coments),
+                   "congela": cong.get("texto", "") if jc else ""})
     print(f"\nCORTES PRONTOS em {saida_dia}")
 
 
@@ -1094,7 +1541,7 @@ def narrar(a):
     rodar(["ffmpeg", "-y", "-v", "error", "-stats", *entradas, "-filter_complex", ";".join(partes),
            "-map", "[v]", "-map", "[aout]", "-t", f"{dur:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", mp4], cwd=pasta)
-    (saida_dia / f"{base}.txt").write_text(texto_post(r, "🎮 Imagens: Rockstar Games (GTA VI)"), encoding="utf-8")
+    (saida_dia / f"{base}.txt").write_text(texto_post(r, "🎮 Imagens: Rockstar Games (GTA VI)", obrigatoria=None), encoding="utf-8")
     registrar({"data": dt.date.today().isoformat(), "arquivo": mp4.name, "modo": "curiosidade",
                "titulo": r["titulo"], "fonte": "narrado", "duracao_s": round(dur)})
     print(f"✓ {mp4}\nCORTES PRONTOS em {saida_dia}")
@@ -1104,7 +1551,7 @@ def narrar(a):
 def status(_a):
     c = cfg()
     hoje = Path(c["pasta_saida"]) / dt.date.today().isoformat()
-    feitos = sorted(hoje.glob("*.mp4")) if hoje.exists() else []
+    feitos = sorted(f for f in hoje.glob("*.mp4") if not f.stem.endswith("_ig")) if hoje.exists() else []
     print(f"Hoje ({dt.date.today():%d/%m}): {len(feitos)} de 3 vídeos prontos em {hoje}")
     for f in feitos:
         print("  •", f.name)
@@ -1115,6 +1562,89 @@ def status(_a):
                          "escolhido" if (p / "escolhidos.json").exists() else
                          "pronto pra escolher" if (p / "candidatos.txt").exists() else "preparando")
                 print(f"  live {p.name}: {etapa}")
+
+
+# =============================================================== relatorio
+def numero(v):
+    """'12,5%' / '1.234' / '3,4 mil' / '2k' → float (ou None)."""
+    t = str(v or "").strip().lower().replace("%", "").replace(" ", "")
+    mult = 1
+    for suf, x in (("mil", 1e3), ("mi", 1e6), ("k", 1e3), ("m", 1e6)):
+        if t.endswith(suf):
+            mult, t = x, t[:-len(suf)]
+            break
+    if "," in t and "." in t:
+        t = t.replace(".", "").replace(",", ".")
+    elif "," in t:
+        t = t.replace(",", ".")
+    elif re.fullmatch(r"\d{1,3}(\.\d{3})+", t):
+        t = t.replace(".", "")
+    try:
+        return float(t) * mult
+    except ValueError:
+        return None
+
+
+def relatorio(_a):
+    """Dá uma nota de desempenho (0–100) pra cada vídeo com métricas e mostra o que funcionou melhor."""
+    _, _, linhas = ler_historico()
+    linhas = [l for l in linhas if (l.get("modo") or "reacao") == "reacao"]
+    notas, usadas = {}, []
+    for met, sentido in METRICAS.items():
+        vals = [(i, numero(l.get(met))) for i, l in enumerate(linhas)]
+        vals = sorted((x, i) for i, x in vals if x is not None)
+        if len(vals) < 2:
+            continue
+        usadas.append(met)
+        for pos, (_, i) in enumerate(vals):
+            r = pos / (len(vals) - 1)       # posição no ranking dessa métrica (0 = pior, 1 = melhor)
+            notas.setdefault(i, []).append(r if sentido > 0 else 1 - r)
+    com = [(sum(v) / len(v) * 100, linhas[i]) for i, v in notas.items()]
+    print(f"Histórico: {len(linhas)} corte(s); {len(com)} com métricas.")
+    if len(com) < 3:
+        print("Preciso de pelo menos 3 vídeos com métricas preenchidas (no app, aba Histórico, ou direto no "
+              "historico.csv). Colunas: " + ", ".join(METRICAS))
+        return
+    print("Métricas usadas: " + ", ".join(usadas) + "\n(nota 0–100 = posição média do vídeo em cada métrica;"
+          " taxa de pulo conta ao contrário)\n")
+
+    def n_coment(l):
+        k = len([x for x in (l.get("comentarios") or "").split(" | ") if x.strip()])
+        return f"{k} comentário(s) na tela"
+
+    def faixa(l):
+        d = numero(l.get("duracao_s")) or 0
+        return "até 30 s" if d <= 30 else "31–45 s" if d <= 45 else "46–61 s" if d <= 61 else "mais de 61 s"
+
+    grupos = [("Tipo de momento", lambda l: l.get("tipo") or "(sem dado)"),
+              ("Gancho (fórmula do título)", lambda l: (l.get("gancho") or "(sem dado)").split("+")[0]),
+              ("Gancho flash-forward", lambda l: "(sem dado)" if not l.get("gancho") else
+               "com flash-forward" if "flash" in l["gancho"] else "sem flash-forward"),
+              ("Comentários na tela", n_coment),
+              ("Congela", lambda l: "com congela" if l.get("congela") else "sem congela"),
+              ("Duração", faixa)]
+    melhores = {}
+    for nome, chave in grupos:
+        soma = {}
+        for nota, l in com:
+            soma.setdefault(chave(l), []).append(nota)
+        ordem = sorted(soma.items(), key=lambda kv: -sum(kv[1]) / len(kv[1]))
+        print(nome)
+        for k, v in ordem:
+            print(f"  {sum(v) / len(v):5.0f}  {k}  (n={len(v)})")
+        validos = [(k, v) for k, v in ordem if len(v) >= 2 and k != "(sem dado)"]
+        if validos:
+            melhores[nome] = validos[0][0]
+        print()
+    print("Top 3 vídeos:")
+    for nota, l in sorted(com, key=lambda x: -x[0])[:3]:
+        print(f"  {nota:5.0f}  {l.get('titulo')}  [{l.get('tipo') or '?'} | {l.get('gancho') or '?'}]")
+        if l.get("comentarios"):
+            print(f"         comentários: {l['comentarios']}")
+    if melhores:
+        print("\nFaça mais disso (grupos com 2+ vídeos):")
+        for k, v in melhores.items():
+            print(f"  • {k}: {v}")
 
 
 # =============================================================== CLI
@@ -1141,6 +1671,7 @@ def main():
     p = sub.add_parser("escolher")
     p.add_argument("nome")
     p.add_argument("--manter", type=int, default=3)
+    p.add_argument("--nota-min", type=int, default=85, help="nota mínima (padrão 85: qualidade antes de volume)")
     p.set_defaults(f=escolher)
     p = sub.add_parser("fazer")
     p.add_argument("nome")
@@ -1155,6 +1686,7 @@ def main():
     p.add_argument("fonte")
     p.set_defaults(f=material)
     sub.add_parser("status").set_defaults(f=status)
+    sub.add_parser("relatorio").set_defaults(f=relatorio)
     a = ap.parse_args()
     a.f(a)
 

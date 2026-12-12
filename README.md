@@ -1,7 +1,7 @@
 # VNZ Clipper
 
 Tudo do canal **VNZ Cortes** (@vnzcortes7: TikTok, Instagram, YouTube) num lugar só.
-Meta: 3 cortes de reação de streamer (GTA 6) por dia.
+Meta: 3 cortes por dia das lives e vídeos do Coringa (LOUD Coringa).
 
 ```
 .claude/skills/vnz-cortes/   skill do Claude Code que faz os cortes (baixa, transcreve, monta o vertical)

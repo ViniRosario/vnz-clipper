@@ -6,67 +6,23 @@
   python -m vnz_postador status                      situação dos posts agendados (agendado / publicado / erro)
 """
 import argparse
-import json
 import os
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import buffer
+from . import acoes, buffer
 from .corte import Corte
-from .redes import instagram_buffer, tiktok_buffer, youtube_buffer
 
-REDES = {"tiktok": tiktok_buffer, "instagram": instagram_buffer, "youtube": youtube_buffer}
-BAHIA = timezone(timedelta(hours=-3))   # horário da Bahia (sem horário de verão)
 RAIZ = Path(__file__).resolve().parents[2]
 
 
-def pasta_cortes() -> Path:
-    p = os.getenv("PASTA_CORTES", "").strip().strip('"')
-    if not p:
-        sys.exit("Falta PASTA_CORTES no .env.")
-    return Path(p)
-
-
-# ---- registro do que já foi agendado (postados.json na pasta dos cortes), pra nunca postar duas vezes
-def _arq_registro() -> Path:
-    return pasta_cortes() / "postados.json"
-
-
-def ler_registro() -> dict:
-    arq = _arq_registro()
-    return json.loads(arq.read_text(encoding="utf-8")) if arq.exists() else {}
-
-
-def salvar_registro(reg: dict) -> None:
-    _arq_registro().write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def chave(video: Path) -> str:
-    return f"{video.parent.name}/{video.name}"
-
-
-def postar_em_todas(video: Path, quando: datetime | None, redes: list[str]) -> bool:
-    """Agenda o vídeo em cada rede que ainda não tem. Devolve True se tudo deu certo."""
-    corte = Corte.do_arquivo(video)
-    reg = ler_registro()
-    feito = reg.setdefault(chave(video), {})
-    ok = True
-    for nome in redes:
-        if nome in feito:
-            print(f"   {nome}: já agendado antes ({feito[nome]['id']})")
-            continue
-        try:
-            pid = REDES[nome].postar(corte, quando)
-            feito[nome] = {"id": pid, "quando": (quando or datetime.now(BAHIA)).isoformat(timespec="minutes")}
-            salvar_registro(reg)
-            print(f"   {nome}: ok ({pid})")
-        except Exception as e:  # uma rede falhar não impede as outras
-            ok = False
-            print(f"   {nome}: ERRO -> {e}")
-    return ok
+def mostrar(res: dict) -> bool:
+    for nome, r in res.items():
+        print(f"   {nome}: {r}")
+    return not any(r.startswith("ERRO") for r in res.values())
 
 
 def cmd_canais(_a) -> None:
@@ -74,63 +30,47 @@ def cmd_canais(_a) -> None:
     for c in buffer.canais():
         avisos = (" [DESCONECTADO]" if c.get("isDisconnected") else "") + (" [fila pausada]" if c.get("isQueuePaused") else "")
         print(f"  {c['service']:<10} {c.get('displayName') or c.get('name')}  id={c['id']}{avisos}")
-    faltando = [s for s in REDES if not any(str(c["service"]).lower() == s for c in buffer.canais())]
+    faltando = [s for s in acoes.REDES if not any(str(c["service"]).lower() == s for c in buffer.canais())]
     if faltando:
         print("Falta conectar no Buffer:", ", ".join(faltando))
 
 
 def cmd_postar(a) -> None:
-    quando = datetime.strptime(a.quando, "%Y-%m-%d %H:%M").replace(tzinfo=BAHIA) if a.quando else None
+    quando = datetime.strptime(a.quando, "%Y-%m-%d %H:%M").replace(tzinfo=acoes.BAHIA) if a.quando else None
     print(Path(a.video).name)
-    sys.exit(0 if postar_em_todas(Path(a.video), quando, a.redes.split(",")) else 1)
+    sys.exit(0 if mostrar(acoes.postar_em_todas(Path(a.video), quando, a.redes.split(","))) else 1)
 
 
 def cmd_agendar(a) -> None:
     dia = date.fromisoformat(a.dia) if a.dia else date.today()
-    pasta = pasta_cortes() / dia.isoformat()
-    videos = sorted(pasta.glob("*.mp4")) if pasta.exists() else []
-    if not videos:
-        sys.exit(f"Nenhum corte em {pasta}")
-    reg = ler_registro()
-    redes = a.redes.split(",")
-    pendentes = [v for v in videos if not all(r in reg.get(chave(v), {}) for r in redes)]
-    agora = datetime.now(BAHIA) + timedelta(minutes=10)
-    horarios = [datetime.combine(dia, datetime.strptime(h, "%H:%M").time(), BAHIA) for h in a.horarios.split(",")]
-    usados = {datetime.fromisoformat(r["quando"]) for v in reg.values() for r in v.values()}
-    livres = [h for h in horarios if h > agora and h not in usados]
+    plano = acoes.planejar_dia(dia, a.horarios, a.redes.split(","))
+    if not plano:
+        print(f"Nada pendente em {acoes.pasta_cortes() / dia.isoformat()}.")
+        return
     ok = True
-    for video in pendentes:
-        quando = next((datetime.fromisoformat(r["quando"]) for r in reg.get(chave(video), {}).values()), None)
+    for item in plano:
+        video, quando = item["video"], item["quando"]
         if quando is None:
-            if not livres:
-                print(f"{video.name}: sem horário livre hoje (use --dia de amanhã ou postar --quando).")
-                ok = False
-                continue
-            quando = livres.pop(0)
+            print(f"{video.name}: sem horário livre nesse dia (use --dia de amanhã ou postar --quando).")
+            ok = False
+            continue
         print(f"{video.name} -> {quando:%d/%m %H:%M}")
         if a.simular:
             c = Corte.do_arquivo(video)
             print(f"   YouTube: {c.titulo}\n   TikTok/Reels: {c.legenda}")
             continue
-        ok &= postar_em_todas(video, quando, redes)
-    if not pendentes:
-        print("Tudo desse dia já está agendado.")
+        ok &= mostrar(acoes.postar_em_todas(video, quando, a.redes.split(",")))
     sys.exit(0 if ok else 1)
 
 
 def cmd_status(_a) -> None:
-    reg = ler_registro()
-    if not reg:
+    itens = acoes.status()
+    if not itens:
         print("Nada agendado ainda.")
-    for video, redes in sorted(reg.items())[-15:]:
-        print(video)
-        for nome, r in redes.items():
-            try:
-                p = buffer.ver_post(r["id"])
-                extra = p.get("externalLink") or ""
-                print(f"   {nome:<10} {p['status']:<10} {r['quando']}  {extra}")
-            except Exception as e:
-                print(f"   {nome:<10} (não consegui consultar: {e})")
+    for item in itens:
+        print(item["video"])
+        for nome, r in item["redes"].items():
+            print(f"   {nome:<10} {r['status']:<10} {r['quando']}  {r.get('link') or r.get('erro', '')}")
 
 
 def main() -> None:
@@ -146,7 +86,7 @@ def main() -> None:
     s.set_defaults(f=cmd_postar)
     s = sub.add_parser("agendar")
     s.add_argument("--dia", help="AAAA-MM-DD (padrão: hoje)")
-    s.add_argument("--horarios", default=os.getenv("HORARIOS_POSTAGEM", "12:00,18:00,21:00"))
+    s.add_argument("--horarios", default=os.getenv("HORARIOS_POSTAGEM", acoes.HORARIOS_PADRAO))
     s.add_argument("--redes", default="tiktok,instagram,youtube")
     s.add_argument("--simular", action="store_true", help="só mostra o que seria agendado, sem postar")
     s.set_defaults(f=cmd_agendar)
@@ -154,7 +94,7 @@ def main() -> None:
     a = p.parse_args()
     try:
         a.f(a)
-    except buffer.ErroBuffer as e:
+    except (buffer.ErroBuffer, RuntimeError) as e:
         sys.exit(str(e))
 
 

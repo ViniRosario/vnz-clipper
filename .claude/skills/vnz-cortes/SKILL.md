@@ -67,9 +67,14 @@ Nota 0–100: 90+ = para o dedo de qualquer um; abaixo de 60 nem escreva. Não i
 - **Uma ideia por vídeo.** Se tem duas, são dois cortes.
 - O script já faz: corte seco de silêncio (mantém grito/risada), zoom alternado a cada corte, legenda de 1–3 palavras
   com a palavra falada em amarelo e números/destaques em verde, título fixo na zona segura, áudio em −14 LUFS.
+- **Estilo do canal = "tweet"** (padrão do `fazer`): fundo branco, cabeçalho com logo (`marca/logo.png`), "VnZ Cortes"
+  e @vnzcortes7, título em frase normal (não caixa alta) e o vídeo num cartão de cantos arredondados (câmera em cima,
+  jogo embaixo, @ no topo do jogo, barra amarela de progresso). `fazer NOME --estilo classico` volta pro tela cheia;
+  pra mudar o padrão, `"estilo"` no `~/vnz-cortes/config.json`. O `narrar` (curiosidades) continua tela cheia.
 
 ### Títulos (texto no vídeo) e post
-- `titulo`: até ~45 letras, MAIÚSCULAS, cria curiosidade sem entregar o final. Fórmulas que funcionam:
+- `titulo`: até ~45 letras, cria curiosidade sem entregar o final. No estilo tweet ele aparece como frase normal
+  (a 1ª letra maiúscula), igual um tweet: "Ele não acreditou no valor do primeiro banco". Fórmulas que funcionam:
   "ELE NÃO ESPERAVA ISSO NO GTA 6", "NINGUÉM VIU ESSE DETALHE NO TRAILER", "[STREAMER] SURTOU COM…",
   "ISSO MUDA TUDO NO GTA 6", "O ERRO QUE A ROCKSTAR DEIXOU…". Use nome do streamer quando ele é conhecido.
 - `titulo_youtube`: frase normal com a palavra-chave no começo ("GTA 6: …"), até 70 letras.

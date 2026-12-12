@@ -39,7 +39,8 @@ YUNET = MODELOS / "face_detection_yunet_2023mar.onnx"
 YUNET_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/"
              "face_detection_yunet_2023mar.onnx")
 PACOTES = ["faster-whisper", "opencv-python-headless", "numpy", "yt-dlp[default]", "certifi",
-           "static-ffmpeg", "deno", "edge-tts"]
+           "static-ffmpeg", "deno", "edge-tts",
+           "av<16"]  # av 16+ tirou o metadata_errors que o faster-whisper 1.2 usa (TypeError ao ler o áudio)
 PASTA_PADRAO = r"D:\Criada por mim\Work\GTA 6 Curiosidades" if os.name == "nt" else str(CASA / "prontos")
 
 # ---- tela 1080x1920 e zonas seguras (TikTok/Reels/Shorts cobrem o topo ~220px, a base ~420px e a direita ~140px)
@@ -59,7 +60,8 @@ TROCA_CENA = (2.2, 3.4)           # modo curiosidade: troca de cena a cada 2,2�
 # =============================================================== utilidades
 def cfg():
     padrao = {"pasta_saida": PASTA_PADRAO, "modelo_whisper": "small", "voz": "pt-BR-AntonioNeural",
-              "velocidade_voz": "+12%", "marca": "@vnzcortes7", "idioma": "pt", "tema": "gta 6",
+              "velocidade_voz": "+12%", "marca": "@vnzcortes7", "estilo": "tweet", "nome_canal": "VnZ Cortes",
+              "idioma": "pt", "tema": "gta 6",
               "vocabulario": "GTA 6, GTA VI, Vice City, Leonida, Lucia, Jason, Rockstar, Port Gellhorn, Grassrivers"}
     if CONFIG.exists():
         padrao.update(json.loads(CONFIG.read_text(encoding="utf-8")))
@@ -174,7 +176,10 @@ def registrar(linha):
 # =============================================================== instalar
 def no_ambiente():
     if VENV_PY.exists() and Path(sys.prefix).resolve() != VENV.resolve() and sys.argv[1:2] != ["instalar"]:
-        os.execv(str(VENV_PY), [str(VENV_PY), __file__, *sys.argv[1:]])
+        cmd = [str(VENV_PY), __file__, *sys.argv[1:]]
+        if os.name == "nt":  # no Windows o execv não põe aspas: caminho com espaço quebra
+            sys.exit(subprocess.call(cmd))
+        os.execv(cmd[0], cmd)
 
 
 def instalar(_a):
@@ -287,26 +292,36 @@ def whisper(audio, idioma=None, modelo=None, inicio=None, fim=None):
     """Palavras com tempo: [(ini, fim, palavra)]."""
     from faster_whisper import WhisperModel
     modelo = modelo or cfg()["modelo_whisper"]
-    try:
-        m = WhisperModel(modelo, device="cuda", compute_type="float16")
-    except Exception:
-        m = WhisperModel(modelo, device="cpu", compute_type="int8")
+    local = MODELOS / f"faster-whisper-{modelo}"
+    if (local / "model.bin").exists():   # cópia local: não depende do Hugging Face (que às vezes dá erro 429)
+        modelo = str(local)
     kw = {}
     if inicio is not None:
         kw["clip_timestamps"] = [inicio, fim]
-    segs, info = m.transcribe(str(audio), language=idioma, word_timestamps=True, vad_filter=True,
-                              condition_on_previous_text=False,
-                              initial_prompt=cfg().get("vocabulario") or None, **kw)
-    palavras, total, ult = [], info.duration or 1, -1
-    for s in segs:
-        for w in s.words or []:
-            if w.word.strip():
-                palavras.append((round(w.start, 2), round(w.end, 2), w.word.strip()))
-        pct = int(s.end / total * 100)
-        if pct // 5 != ult // 5:
-            ult = pct
-            print(f"   transcrevendo… {pct}%", flush=True)
-    return palavras
+
+    def transcrever(device, tipo):
+        m = WhisperModel(modelo, device=device, compute_type=tipo)
+        segs, info = m.transcribe(str(audio), language=idioma, word_timestamps=True, vad_filter=True,
+                                  condition_on_previous_text=False,
+                                  initial_prompt=cfg().get("vocabulario") or None, **kw)
+        palavras, total, ult = [], info.duration or 1, -1
+        for s in segs:
+            for w in s.words or []:
+                if w.word.strip():
+                    palavras.append((round(w.start, 2), round(w.end, 2), w.word.strip()))
+            pct = int(s.end / total * 100)
+            if pct // 5 != ult // 5:
+                ult = pct
+                print(f"   transcrevendo… {pct}%", flush=True)
+        return palavras
+
+    # placa NVIDIA sem as bibliotecas CUDA (cublas/cudnn) só falha no meio da transcrição: aí refaz na CPU
+    try:
+        return transcrever("cuda", "float16")
+    except Exception as e:
+        if "cuda" in str(e).lower() or "dll" in str(e).lower() or "cublas" in str(e).lower():
+            print("   (placa de vídeo sem CUDA: transcrevendo pelo processador)", flush=True)
+        return transcrever("cpu", "int8")
 
 
 def frases(palavras, pausa=0.8, max_dur=12):
@@ -512,10 +527,13 @@ def quebrar_titulo(titulo, max_ch=20):
     return "\\N".join(l.replace("\u00a0", " ") for l in linhas)
 
 
-def escrever_ass(caminho, titulo, palavras, dur, y_leg, destaques=(), marca="", y_titulo=Y_TITULO):
+def escrever_ass(caminho, titulo, palavras, dur, y_leg, destaques=(), marca="", y_titulo=Y_TITULO, tweet=None):
     """Título-gancho fixo no topo (zona segura) + legenda de 1–3 palavras com a palavra falada em amarelo e
-    um 'pop' de escala. Palavras de destaque (números, nomes) ficam verdes e maiores."""
+    um 'pop' de escala. Palavras de destaque (números, nomes) ficam verdes e maiores.
+    tweet = {geo, topo_jogo, fonte, nome}: cabeçalho de tweet, título em frase normal, @ no topo do jogo e
+    barra amarela de progresso na base do cartão."""
     dest = {d.lower() for d in destaques}
+    tam_leg = 72 if tweet else 92
     linhas = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {L}", f"PlayResY: {A}", "WrapStyle: 2",
         "ScaledBorderAndShadow: yes", "",
@@ -525,12 +543,40 @@ def escrever_ass(caminho, titulo, palavras, dur, y_leg, destaques=(), marca="", 
         "MarginL, MarginR, MarginV, Encoding",
         "Style: Titulo,Montserrat ExtraBold,64,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,3,"
         "16,0,8,90,150,0,1",
-        "Style: Leg,Montserrat ExtraBold,92,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,"
-        "8,4,5,90,150,0,1",
+        f"Style: Leg,Montserrat ExtraBold,{tam_leg},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,"
+        "0,0,1,8,4,5,90,150,0,1",
         "Style: Marca,Montserrat ExtraBold,30,&H60FFFFFF,&H60FFFFFF,&H90000000,&H00000000,0,0,0,0,100,100,2,0,1,"
         "2,0,8,0,0,0,1",
-        "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+    if tweet:
+        f = tweet["fonte"]
+        linhas += [
+            f"Style: Nome,{f},42,&H00000000,&H00000000,&H00FFFFFF,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1",
+            f"Style: Arroba,{f},34,&H00727272,&H00727272,&H00FFFFFF,&H00000000,0,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1",
+            f"Style: TitTw,{f},56,&H00000000,&H00000000,&H00FFFFFF,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1",
+            "Style: Barra,Arial,20,&H0000E1FF,&H0000E1FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1",
+        ]
+    linhas += ["", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+    if tweet:
+        g = tweet["geo"]
+        nome = _limpo(tweet.get("nome") or "VnZ Cortes")
+        arroba = _limpo(marca or "@vnzcortes7")
+        tit = "\\N".join(linhas_tweet(titulo)) if titulo else ""
+        linhas += [
+            f"Dialogue: 2,{_t(0)},{_t(dur)},Nome,,0,0,0,,{{\\an4\\pos(180,76)}}{nome}",
+            f"Dialogue: 2,{_t(0)},{_t(dur)},Arroba,,0,0,0,,{{\\an4\\pos(180,120)}}{arroba}",
+            f"Dialogue: 2,{_t(0)},{_t(dur)},TitTw,,0,0,0,,{{\\an7\\pos(56,{TW_TIT_Y})}}{tit}",
+            f"Dialogue: 1,{_t(0)},{_t(dur)},Marca,,0,0,0,,{{\\an8\\pos({L // 2},{int(tweet['topo_jogo']) + 14})}}"
+            f"{arroba.upper()}",
+        ]
+        # barra de progresso: retângulo amarelo cujo recorte (clip) cresce da esquerda pra direita no vídeo todo
+        x0, x1 = g["x"] + 14, g["x"] + g["w"] - 14
+        y1 = g["y"] + g["h"] - 4
+        y0 = y1 - 10
+        linhas.append(f"Dialogue: 3,{_t(0)},{_t(dur)},Barra,,0,0,0,,"
+                      f"{{\\an7\\pos(0,0)\\clip({x0},{y0},{x0},{y1})\\t(\\clip({x0},{y0},{x1},{y1}))\\p1}}"
+                      f"m {x0} {y0} l {x1} {y0} {x1} {y1} {x0} {y1}{{\\p0}}")
+        titulo, marca = "", ""   # já desenhados no formato tweet
     if titulo:
         # entra com um "pop" (escala 115%→100%) para chamar o olho no 1º segundo
         linhas.append(f"Dialogue: 2,{_t(0)},{_t(dur)},Titulo,,0,0,0,,"
@@ -629,9 +675,181 @@ def filtro_layout(W, H, rosto, entrada="[0:v]", saida="[base]"):
             f"[cam][jogo]vstack=inputs=2{saida}"), CAM_H + 520, CAM_H
 
 
-def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0):
-    """Corta os pedaços, alterna zoom (punch-in) a cada corte, junta, põe legenda e normaliza o áudio."""
+# =============================================================== estilo "tweet" (o do canal)
+# Fundo branco, cabeçalho de tweet (logo, nome, @), título em frase normal e o vídeo num cartão de cantos
+# arredondados: câmera em cima, jogo embaixo, @ no topo do jogo e barra amarela de progresso na base.
+LOGO = SKILL / "marca" / "logo.png"
+TW_X, TW_BASE = 79, 1894          # cartão: margem lateral e borda de baixo
+TW_RAIO = 38
+TW_CAM_H = 578                    # câmera dentro do cartão
+TW_TIT_Y, TW_TIT_LINHA, TW_TIT_CH = 170, 72, 38   # título: topo, altura da linha, letras por linha
+
+
+def linhas_tweet(titulo):
+    """Quebra o título do tweet (frase normal, não caixa alta) em até 3 linhas de ~38 letras."""
+    linhas, atual = [], ""
+    for p in _limpo(frase(titulo)).split():
+        if atual and len(atual) + 1 + len(p) > TW_TIT_CH and len(linhas) < 2:
+            linhas.append(atual)
+            atual = p
+        else:
+            atual = f"{atual} {p}".strip()
+    return linhas + [atual]
+
+
+def geo_tweet(titulo):
+    """Medidas do cartão para este título (título de 1 linha dá mais espaço pro jogo)."""
+    n = len(linhas_tweet(titulo))
+    topo = _par(TW_TIT_Y + n * TW_TIT_LINHA + 24)
+    w, h = _par(L - 2 * TW_X), _par(TW_BASE - topo)
+    return {"x": TW_X, "y": topo, "w": w, "h": h, "cam_h": TW_CAM_H, "linhas": n}
+
+
+def moldura_tweet(geo, destino):
+    """PNG 1080x1920: branco por cima de tudo, com um buraco de cantos arredondados pro vídeo e o logo redondo."""
+    import cv2
+    import numpy as np
+    m = np.full((A, L, 4), 255, np.uint8)
+    furo = np.zeros((A, L), np.uint8)
+    x0, y0, x1, y1, r = geo["x"], geo["y"], geo["x"] + geo["w"] - 1, geo["y"] + geo["h"] - 1, TW_RAIO
+    cv2.rectangle(furo, (x0 + r, y0), (x1 - r, y1), 255, -1)
+    cv2.rectangle(furo, (x0, y0 + r), (x1, y1 - r), 255, -1)
+    for cx, cy in ((x0 + r, y0 + r), (x1 - r, y0 + r), (x0 + r, y1 - r), (x1 - r, y1 - r)):
+        cv2.circle(furo, (cx, cy), r, 255, -1, cv2.LINE_AA)
+    m[..., 3] = 255 - furo
+    if LOGO.exists():
+        d, cx, cy = 104, 108, 96
+        logo = cv2.imdecode(np.fromfile(str(LOGO), np.uint8), cv2.IMREAD_COLOR)
+        logo = cv2.resize(logo, (d, d), interpolation=cv2.INTER_AREA)
+        circ = np.zeros((d, d), np.uint8)
+        cv2.circle(circ, (d // 2, d // 2), d // 2 - 1, 255, -1, cv2.LINE_AA)
+        a = circ[..., None] / 255.0
+        area = m[cy - d // 2:cy + d // 2, cx - d // 2:cx + d // 2]
+        area[..., :3] = (logo * a + area[..., :3] * (1 - a)).astype(np.uint8)
+    ok, buf = cv2.imencode(".png", m)
+    buf.tofile(str(destino))
+
+
+def analisar_tela(video, rosto):
+    """Acha (1) a caixa da câmera do streamer e (2) as faixas pretas de cima/baixo do vídeo.
+
+    A borda da caixa da câmera é uma linha que fica PARADA o vídeo todo, enquanto jogo e streamer mudam. Então:
+    pega 16 quadros, calcula as bordas de cada um e fica só com as que aparecem em todos (mínimo). Do rosto pra
+    fora, a primeira linha fixa forte em cada direção é a borda da caixa.
+    Devolve {"cam": (x, y, w, h) ou None, "y0": topo do conteúdo, "y1": base do conteúdo} em pixels do vídeo."""
+    import cv2
+    import numpy as np
+    cap = cv2.VideoCapture(str(video))
+    W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+    esc = 960 / W
+    qs = []
+    for k in range(16):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(n * (k + 0.5) / 16))
+        ok, q = cap.read()
+        if ok:
+            qs.append(cv2.cvtColor(cv2.resize(q, (960, int(H * esc))), cv2.COLOR_BGR2GRAY).astype(np.float32))
+    cap.release()
+    out = {"cam": None, "y0": 0, "y1": H}
+    if len(qs) < 6:
+        return out
+    pilha = np.stack(qs)
+    h, w = pilha.shape[1:]
+    # faixas pretas: linhas com 75%+ dos pixels quase pretos (o chat/contador escrito em cima da faixa não conta)
+    escura = (np.median(pilha, axis=0) < 20).mean(axis=1) > 0.75
+    y0 = 0
+    while y0 < h // 4 and escura[y0]:
+        y0 += 1
+    y1 = h
+    while y1 > h * 3 // 4 and escura[y1 - 1]:
+        y1 -= 1
+    out["y0"], out["y1"] = int(y0 / esc), int(y1 / esc)
+    if rosto is None:
+        return out
+    vert = np.min([np.abs(cv2.Sobel(q, cv2.CV_32F, 1, 0, ksize=3)) for q in qs], axis=0)
+    hor = np.min([np.abs(cv2.Sobel(q, cv2.CV_32F, 0, 1, ksize=3)) for q in qs], axis=0)
+    fx, fy, fw, fh = [v * esc for v in rosto]
+    cx, cy = fx + fw / 2, fy + fh / 2
+    b0, b1 = int(max(y0, cy - fh)), int(min(y1, cy + fh))
+    col = vert[b0:b1].mean(axis=0)
+    lim = max(25.0, float(np.median(col)) * 4)
+
+    def primeira(perfil, ini, fim, passo, limite):
+        for i in range(int(ini), int(fim), passo):
+            if perfil[i] > limite:
+                return i
+        return None
+
+    # começa a busca perto do centro do rosto: a cabeça às vezes encosta na borda da caixa
+    esq = primeira(col, cx - fw * 0.5, -1, -1, lim)
+    dir_ = primeira(col, cx + fw * 0.5, w, 1, lim)
+    esq = 0 if esq is None else esq
+    dir_ = w - 1 if dir_ is None else dir_
+    lin = hor[:, esq:dir_ + 1].mean(axis=1)
+    lim_h = max(25.0, float(np.median(lin)) * 4)
+    topo = primeira(lin, cy - fh * 0.3, y0 - 1, -1, lim_h)
+    base = primeira(lin, cy + fh * 0.5, y1, 1, lim_h)
+    topo = y0 if topo is None else topo
+    base = y1 - 1 if base is None else base
+    bw, bh = dir_ - esq, base - topo
+    # sanidade: caixa contém o rosto, nem minúscula nem a tela toda, formato de câmera
+    if (bw * bh < 0.03 * w * h or bw * bh > 0.6 * w * h or not 0.6 < bw / max(bh, 1) < 2.6
+            or not (esq < cx < dir_ and topo < cy < base)):
+        return out
+    m = 3  # tira a própria linha da borda
+    out["cam"] = (int((esq + m) / esc), int((topo + m) / esc), int((bw - 2 * m) / esc), int((bh - 2 * m) / esc))
+    return out
+
+
+def filtro_tweet(W, H, rosto, geo, tela=None, entrada="[0:v]", saida="[base]"):
+    """Monta só o miolo do cartão (geo w x h). Devolve (filtro, y da legenda, y do topo do jogo) na tela cheia.
+    tela = analisar_tela(): recorta a caixa exata da câmera e ignora as faixas pretas do vídeo."""
+    pw, ph = geo["w"], geo["h"]
+    tela = tela or {"cam": None, "y0": 0, "y1": H}
+    gy0, gh = tela["y0"], tela["y1"] - tela["y0"]
+    if rosto is None:
+        # sem câmera: jogo inteiro na largura do cartão, sobre ele mesmo desfocado
+        return (f"{entrada}crop={W}:{_par(gh)}:0:{_par(gy0)},split=2[a][b];"
+                f"[a]scale={pw}:{ph}:force_original_aspect_ratio=increase,crop={pw}:{ph},"
+                f"boxblur=28:2,eq=brightness=-0.12[bg];[b]scale={pw}:-2[fg];"
+                f"[bg][fg]overlay=0:(H-h)/2,setsar=1{saida}"), geo["y"] + ph / 2 + pw * 9 / 16 * 0.3, geo["y"]
+    cam_h = geo["cam_h"]
+    jogo_h = ph - cam_h
+    if tela["cam"]:
+        cx, cy, cw, ch = tela["cam"]
+        cam = (f"crop={_par(cw)}:{_par(ch)}:{_par(cx)}:{_par(cy)},"
+               f"scale={pw}:{cam_h}:force_original_aspect_ratio=increase,crop={pw}:{cam_h}")
+    else:
+        fx, fy, fw, fh = rosto
+        cw = min(W, max(fw * 4.0, 220))   # um pouco mais aberto que o clássico: aparece ombro e cadeira
+        ch = cw * cam_h / pw
+        if ch > H:
+            ch, cw = H, H * pw / cam_h
+        cx = min(max(fx + fw / 2 - cw / 2, 0), W - cw)
+        cy = min(max(fy + fh * 0.6 - ch / 2, 0), H - ch)
+        cam = f"crop={_par(cw)}:{_par(ch)}:{_par(cx)}:{_par(cy)},scale={pw}:{cam_h}"
+    gw = min(W, gh * pw / jogo_h)
+    gx = (W - gw) / 2
+    topo_jogo = geo["y"] + cam_h
+    return (f"{entrada}split=2[a][b];[a]{cam},setsar=1[cam];"
+            f"[b]crop={_par(gw)}:{_par(gh)}:{_par(gx)}:{_par(gy0)},scale={pw}:{jogo_h},setsar=1[jogo];"
+            f"[cam][jogo]vstack=inputs=2{saida}"), topo_jogo + jogo_h * 0.5, topo_jogo
+
+
+def fontes_tweet(pasta_fontes):
+    """Segoe UI (a fonte do 'tweet') vem do próprio Windows, copiada só pra pasta de trabalho (não vai pro repo)."""
+    for nome in ("segoeui.ttf", "segoeuib.ttf"):
+        f = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / nome
+        if f.exists():
+            shutil.copy2(f, Path(pasta_fontes) / nome)
+    return "Segoe UI" if (Path(pasta_fontes) / "segoeui.ttf").exists() else "Montserrat ExtraBold"
+
+
+def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0, tweet=None):
+    """Corta os pedaços, alterna zoom (punch-in) a cada corte, junta, põe legenda e normaliza o áudio.
+    tweet = (geo, moldura.png): o zoom mexe só no cartão, que depois vai pra tela branca com a moldura por cima."""
     filtro_base = layout[0]
+    bw, bh = (tweet[0]["w"], tweet[0]["h"]) if tweet else (L, A)
     n = len(segmentos)
     partes = [filtro_base, f"[base]split={n}" + "".join(f"[v{i}]" for i in range(n)),
               f"[0:a]aresample=48000,asplit={n}" + "".join(f"[a{i}]" for i in range(n))]
@@ -639,18 +857,25 @@ def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0):
     for i, (a, b) in enumerate(segmentos):
         z = ""
         if i % 2 == 1:
-            z = f",crop=iw/{ZOOM}:ih/{ZOOM},scale={L}:{A}"
+            z = f",crop=iw/{ZOOM}:ih/{ZOOM},scale={bw}:{bh}"
         if i < flash:  # gancho flash-forward: zoom forte + leve brilho pra marcar que é "o que vem aí"
-            z = f",crop=iw/1.18:ih/1.18,scale={L}:{A},eq=saturation=1.25:contrast=1.08"
+            z = f",crop=iw/1.18:ih/1.18,scale={bw}:{bh},eq=saturation=1.25:contrast=1.08"
         d = b - a
         partes.append(f"[v{i}]trim={a:.3f}:{b:.3f},setpts=PTS-STARTPTS{z},setsar=1,fps=30[vv{i}]")
         partes.append(f"[a{i}]atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS,"
                       f"afade=t=in:d=0.02,afade=t=out:st={max(0, d - 0.03):.3f}:d=0.03[aa{i}]")
         cat += f"[vv{i}][aa{i}]"
     partes.append(f"{cat}concat=n={n}:v=1:a=1[vc][ac]")
-    partes.append(f"[vc]format=yuv420p,ass={ass_nome}:fontsdir=fontes[v]")
+    entradas = ["-i", video]
+    if tweet:
+        geo, moldura = tweet
+        entradas += ["-i", moldura]
+        partes.append(f"[vc]pad={L}:{A}:{geo['x']}:{geo['y']}:white[pd];[pd][1:v]overlay=0:0[vm]")
+        partes.append(f"[vm]format=yuv420p,ass={ass_nome}:fontsdir=fontes[v]")
+    else:
+        partes.append(f"[vc]format=yuv420p,ass={ass_nome}:fontsdir=fontes[v]")
     partes.append("[ac]loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
-    rodar(["ffmpeg", "-y", "-v", "error", "-stats", "-i", video, "-filter_complex", ";".join(partes),
+    rodar(["ffmpeg", "-y", "-v", "error", "-stats", *entradas, "-filter_complex", ";".join(partes),
            "-map", "[v]", "-map", "[aout]", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
            "-profile:v", "high", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
            "-movflags", "+faststart", saida], cwd=cwd)
@@ -708,6 +933,8 @@ def fazer(a):
         shutil.copy2(f, pasta / "fontes" / f.name)
     saida_dia = pasta_do_dia()
     c = cfg()
+    estilo = getattr(a, "estilo", None) or c.get("estilo", "tweet")
+    fonte_tw = fontes_tweet(pasta / "fontes") if estilo == "tweet" else None
     for i, m in enumerate(escolhidos, 1):
         s, e = seg(m["inicio"]), seg(m["fim"])
         g = m.get("gancho") or {}
@@ -732,15 +959,29 @@ def fazer(a):
             flash = 1
         pal_edit, dur = remapear(palavras, segmentos)
         W, H, rosto = achar_camera(bruto)
-        layout = filtro_layout(W, H, rosto)
-        escrever_ass(pasta / f"legenda_{i:02d}.ass", m["titulo"], pal_edit, dur, layout[1],
-                     m.get("destaques", []), c.get("marca", ""), layout[2])
+        ass = pasta / f"legenda_{i:02d}.ass"
+        if estilo == "tweet":
+            geo = geo_tweet(m["titulo"])
+            moldura = f"moldura_{i:02d}.png"
+            moldura_tweet(geo, pasta / moldura)
+            tela = analisar_tela(bruto, rosto)
+            print(f"   câmera: {'caixa ' + str(tela['cam']) if tela['cam'] else 'pelo rosto'}; "
+                  f"conteúdo y {tela['y0']}–{tela['y1']}", flush=True)
+            layout = filtro_tweet(W, H, rosto, geo, tela)
+            escrever_ass(ass, m["titulo"], pal_edit, dur, layout[1], m.get("destaques", []), c.get("marca", ""),
+                         tweet={"geo": geo, "topo_jogo": layout[2], "fonte": fonte_tw, "nome": c.get("nome_canal")})
+            tweet = (geo, moldura)
+        else:
+            layout = filtro_layout(W, H, rosto)
+            escrever_ass(ass, m["titulo"], pal_edit, dur, layout[1],
+                         m.get("destaques", []), c.get("marca", ""), layout[2])
+            tweet = None
         n = proximo_numero(saida_dia)
         base = f"{n:02d} - {nome_arquivo(m['titulo'])}"
         mp4 = saida_dia / f"{base}.mp4"
-        print(f"   montando ({dur:.0f}s, {len(segmentos)} cortes secos, "
+        print(f"   montando ({dur:.0f}s, {len(segmentos)} cortes secos, estilo {estilo}, "
               f"{'câmera em cima' if rosto is not None else 'jogo no meio'})…", flush=True)
-        montar(bruto.name, segmentos, f"legenda_{i:02d}.ass", mp4, layout, pasta, flash)
+        montar(bruto.name, segmentos, ass.name, mp4, layout, pasta, flash, tweet)
         credito = f"🎥 Créditos: {info.get('canal')} — {info.get('url')}&t={int(s)}s"
         (saida_dia / f"{base}.txt").write_text(texto_post(m, credito), encoding="utf-8")
         registrar({"data": dt.date.today().isoformat(), "arquivo": mp4.name, "modo": "reacao",
@@ -890,6 +1131,8 @@ def main():
     p.set_defaults(f=escolher)
     p = sub.add_parser("fazer")
     p.add_argument("nome")
+    p.add_argument("--estilo", choices=["tweet", "classico"],
+                   help="tweet = cartão branco do canal (padrão); classico = vídeo em tela cheia")
     p.set_defaults(f=fazer)
     p = sub.add_parser("narrar")
     p.add_argument("roteiro")

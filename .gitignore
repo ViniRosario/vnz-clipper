@@ -15,7 +15,7 @@ venv/
 node_modules/
 dist/
 
-# mídia (vídeos ficam no D:, nunca no repo)
+# mídia (vídeos ficam fora do repo, na PASTA_CORTES)
 *.mp4
 *.mov
 *.wav

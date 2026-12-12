@@ -1,4 +1,2 @@
 python-dotenv
 requests
-google-api-python-client
-google-auth-oauthlib

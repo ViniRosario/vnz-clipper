@@ -6,7 +6,7 @@ Meta: 3 cortes de reação de streamer (GTA 6) por dia.
 ```
 .claude/skills/vnz-cortes/   skill do Claude Code que faz os cortes (baixa, transcreve, monta o vertical)
 app/                         interface pra pedir cortes e aprovar/postar (FastAPI + front)
-postador/                    publica os cortes: TikTok (Buffer), Instagram (Meta Graph), YouTube (Data API)
+postador/                    agenda os cortes no TikTok, Instagram e YouTube pelo Buffer
 docs/                        política de privacidade (GitHub Pages)
 scripts/                     utilitários (ligar a skill, etc.)
 ```
@@ -33,8 +33,10 @@ Fluxo: **pedir no app → skill gera `.mp4` + `.txt` em `PASTA_CORTES\AAAA-MM-DD
 5. Postador:
    ```powershell
    cd postador; python -m venv .venv; .venv\Scripts\pip install -r requirements.txt
-   .venv\Scripts\python -m vnz_postador "D:\Criada por mim\Work\GTA 6 Curiosidades\2026-12-11\01 - TITULO.mp4"
+   .venv\Scripts\python -m vnz_postador canais      # confere a chave do Buffer
+   .venv\Scripts\python -m vnz_postador agendar     # agenda os cortes de hoje às 12h, 18h e 21h
    ```
+   Detalhes em `postador/README.md`.
 6. App (backend):
    ```powershell
    cd app\backend; python -m venv .venv; .venv\Scripts\pip install -r requirements.txt
@@ -48,4 +50,4 @@ Fluxo: **pedir no app → skill gera `.mp4` + `.txt` em `PASTA_CORTES\AAAA-MM-DD
 ## Regras
 
 - Nunca commitar `.env`, tokens ou `client_secret.json`. Este repo é público.
-- Vídeos ficam no `D:`, não no repo.
+- Vídeos ficam na `PASTA_CORTES` (fora do repo).

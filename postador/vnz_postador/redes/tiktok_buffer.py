@@ -1,8 +1,16 @@
-"""Publicação: tiktok_buffer. TODO: implementar."""
+"""TikTok via Buffer.
+
+BUFFER_TIKTOK_MODO=notificacao no .env: o Buffer manda o vídeo pro app do celular na hora marcada e você só escolhe
+o som em alta e publica (a API não consegue pôr som da biblioteca do TikTok). Padrão: automatico.
+"""
+import os
 from datetime import datetime
 
+from .. import buffer
 from ..corte import Corte
 
 
 def postar(corte: Corte, agendar_para: datetime | None = None) -> str:
-    raise NotImplementedError
+    notificacao = os.getenv("BUFFER_TIKTOK_MODO", "automatico").strip().lower().startswith("notif")
+    return buffer.criar_post(buffer.canal_id("tiktok"), corte.texto_curto()[:2200], corte.video,
+                             {"tiktok": {"isAiGenerated": False}}, agendar_para, notificacao)

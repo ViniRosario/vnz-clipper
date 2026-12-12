@@ -1,17 +1,63 @@
 """Representa um corte pronto da skill (.mp4 + .txt com o mesmo nome)."""
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+# seções do .txt que a skill escreve (texto_post em vnz.py)
+_SECOES = {
+    "titulo": r"T[IÍ]TULO \(YouTube",
+    "legenda": r"LEGENDA \(TikTok",
+    "pergunta": r"PERGUNTA",
+    "hashtags": r"HASHTAGS",
+}
 
 
 @dataclass
 class Corte:
     video: Path
-    titulo: str = ""
-    legenda: str = ""
+    titulo: str = ""          # título do YouTube Shorts (já vem com #shorts)
+    legenda: str = ""         # legenda do TikTok / Reels
+    pergunta: str = ""        # pergunta pra fixar nos comentários
     hashtags: list[str] = field(default_factory=list)
+    rodape: str = ""          # crédito da live + "Segue o @vnzcortes7"
 
     @classmethod
     def do_arquivo(cls, video: Path) -> "Corte":
+        video = Path(video)
+        if not video.exists():
+            raise FileNotFoundError(f"Vídeo não encontrado: {video}")
         txt = video.with_suffix(".txt")
-        # TODO: parsear o .txt da skill (título do Shorts, legenda TikTok/Reels, hashtags, crédito)
-        return cls(video=video, titulo=video.stem)
+        if not txt.exists():
+            return cls(video=video, titulo=video.stem.split(" - ", 1)[-1], legenda=video.stem.split(" - ", 1)[-1])
+        partes = cls._separar(txt.read_text(encoding="utf-8-sig"))
+        tags = partes.get("hashtags", "").split("\n\n", 1)
+        return cls(
+            video=video,
+            titulo=partes.get("titulo", "").strip()[:100],
+            legenda=partes.get("legenda", "").strip(),
+            pergunta=partes.get("pergunta", "").strip(),
+            hashtags=re.findall(r"#\w+", tags[0]),
+            rodape=tags[1].strip() if len(tags) > 1 else "",
+        )
+
+    @staticmethod
+    def _separar(texto: str) -> dict:
+        """Quebra o .txt nas seções 'NOME (...):' -> conteúdo até a próxima seção."""
+        achados = []
+        for chave, padrao in _SECOES.items():
+            m = re.search(rf"^{padrao}[^\n]*:\s*$", texto, re.M)
+            if m:
+                achados.append((m.start(), m.end(), chave))
+        achados.sort()
+        out = {}
+        for i, (_, fim, chave) in enumerate(achados):
+            prox = achados[i + 1][0] if i + 1 < len(achados) else len(texto)
+            out[chave] = texto[fim:prox].strip()
+        return out
+
+    def texto_curto(self) -> str:
+        """Legenda pro TikTok e Reels: legenda + hashtags + crédito."""
+        return "\n\n".join(x for x in (self.legenda, " ".join(self.hashtags), self.rodape) if x)
+
+    def descricao_youtube(self) -> str:
+        return "\n\n".join(x for x in (self.legenda, self.rodape, " ".join(self.hashtags)) if x)

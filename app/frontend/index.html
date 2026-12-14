@@ -59,6 +59,35 @@
 
       <!-- ============ POSTAGENS ============ -->
       <section id="aba-postagens" class="aba" hidden>
+        <div class="bloco" id="bloco-auto">
+          <div class="linha">
+            <h2>Postagem automática</h2><span class="espaco"></span>
+            <label class="interruptor"><input type="checkbox" id="auto-ligado"><span id="auto-rotulo">desligada</span></label>
+          </div>
+          <p class="dica">Ligada (com o app aberto), cada corte pronto vai sozinho pro próximo horário livre no Buffer.
+            Ele espera um tempo antes de entrar, pra você assistir e descartar se não gostar. As regras abaixo evitam cara de spam:
+            poucos posts por dia, distância entre um e outro e um minuto sorteado em cada rede.</p>
+          <div class="linha regras">
+            <label class="pequeno">Horários <input id="auto-horarios" class="largo" placeholder="12:00,18:00,21:00"></label>
+            <label class="pequeno" title="contando os postados à mão">Máx. por dia por rede <input id="auto-max" type="number" min="1" max="10"></label>
+            <label class="pequeno" title="entre dois posts na mesma rede">Distância mínima (h) <input id="auto-intervalo" type="number" min="0" max="12"></label>
+            <label class="pequeno" title="cada rede sai num minuto sorteado em volta do horário">Variação (± min) <input id="auto-variacao" type="number" min="0" max="60"></label>
+            <label class="pequeno" title="tempo pra você revisar o corte antes de ele entrar na fila">Espera antes de entrar (min) <input id="auto-carencia" type="number" min="0" max="1440"></label>
+          </div>
+          <div class="linha">
+            <span class="pequeno">Redes</span>
+            <label class="pequeno"><input type="checkbox" class="auto-rede" value="tiktok"> TikTok</label>
+            <label class="pequeno"><input type="checkbox" class="auto-rede" value="instagram"> Instagram</label>
+            <label class="pequeno"><input type="checkbox" class="auto-rede" value="youtube"> YouTube</label>
+            <span class="espaco"></span>
+            <button id="auto-salvar">Salvar regras</button>
+            <button id="auto-agora" class="primario">Agendar a fila agora</button>
+          </div>
+          <div id="auto-estado" class="dica"></div>
+          <h3 class="sub">Próximas na fila</h3>
+          <div id="auto-plano"></div>
+        </div>
+
         <div class="bloco linha">
           <h2>Postagens no Buffer</h2><span class="espaco"></span><button id="atualizar-postagens">Atualizar</button>
         </div>

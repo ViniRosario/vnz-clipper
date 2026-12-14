@@ -214,6 +214,9 @@ métricas. Use o resultado pra escolher os próximos momentos e escrever os pró
 ## Problemas comuns
 - "NÃO DÁ PRA BAIXAR" / "AINDA ESTÁ AO VIVO": repita a mensagem e ofereça outra live (`buscar`).
 - Erro de download: `instalar` (atualiza o baixador) e repita o comando.
+- "FALTOU N corte(s)" no fim do `fazer`: o YouTube recusou o trecho (403, costuma ser passageiro). Os outros cortes já
+  estão prontos. Espere uns minutos e rode só os que faltaram com o comando que ele mostra (`fazer NOME --so 3`).
+  **Nunca** rode `fazer NOME` inteiro de novo: ele refaz os prontos com outro número (duplicados).
 - Corte ruim: tire o momento do `momentos.json`, rode `escolher` e `fazer` de novo.
 - Logo desfocado errado (ou faltou desfocar): o `fazer` mostra as áreas em "logos desfocados"; se estragou o vídeo,
   ponha `"desfocar_overlay": false` no config e rode `fazer` de novo.

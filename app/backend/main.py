@@ -11,6 +11,8 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from datetime import date, datetime
 from pathlib import Path
 
@@ -25,11 +27,11 @@ RAIZ = Path(__file__).resolve().parents[2]
 load_dotenv(RAIZ / ".env")
 sys.path.insert(0, str(RAIZ / "postador"))
 
-from vnz_postador import acoes, buffer  # noqa: E402
+from vnz_postador import acoes, auto, buffer  # noqa: E402
 from vnz_postador.corte import Corte  # noqa: E402
 
 import escolha_ia  # noqa: E402
-from tarefas import TAREFAS, VNZ_CMD, Tarefa, enfileirar, rodar_skill  # noqa: E402
+from tarefas import TAREFAS, VNZ_CMD, ErroSkill, Tarefa, enfileirar, rodar_skill  # noqa: E402
 
 TRABALHO = Path.home() / "vnz-cortes" / "trabalho"
 FRONT = RAIZ / "app" / "frontend"
@@ -56,10 +58,11 @@ def arquivo_corte(dia: str, arquivo: str) -> Path:
 # =============================================================== estado geral
 @app.get("/api/estado")
 def estado():
+    regras = auto.ler_regras()
     return {"pasta": str(pasta()), "hoje": date.today().isoformat(), "skill": VNZ_CMD.exists(),
             "claude": escolha_ia.achar_claude() is not None,
             "buffer": bool(os.getenv("BUFFER_ACCESS_TOKEN", "").strip()),
-            "horarios": os.getenv("HORARIOS_POSTAGEM", acoes.HORARIOS_PADRAO)}
+            "horarios": regras["horarios"], "auto": regras["automatico"]}
 
 
 # =============================================================== novo corte
@@ -119,17 +122,53 @@ def fazer(tid: int, p: PedidoFazer):
         raise HTTPException(404, "tarefa não encontrada")
     if not p.momentos:
         raise HTTPException(400, "Escolha pelo menos um momento.")
+    if orig.status != "aguardando":   # 2º clique / outra aba: não monta a mesma live duas vezes ao mesmo tempo
+        raise HTTPException(409, "Esses momentos já foram mandados pra montagem. Acompanhe na lista de tarefas.")
     nome = orig.resultado["nome"]
-    (TRABALHO / nome / "escolhidos.json").write_text(json.dumps(p.momentos, ensure_ascii=False, indent=2),
-                                                    encoding="utf-8")
     orig.status, orig.etapa = "ok", f"{len(p.momentos)} corte(s) mandados pra montagem"
+    estilo = "classico" if p.estilo == "classico" else "tweet"
+    return enfileirar(Tarefa("fazer", f"{len(p.momentos)} corte(s): {orig.titulo}"),
+                      _montar(nome, orig.titulo, p.momentos, estilo)).resumo()
+
+
+def _montar(nome: str, live: str, momentos: list[dict], estilo: str, so: str = ""):
+    """Tarefa que roda o fazer. Se o download de algum trecho falhar (o YouTube às vezes recusa), os outros cortes
+    saem e a tarefa guarda quais faltaram pro botão "Refazer os que faltaram"."""
 
     def trabalho(t: Tarefa):
         t.etapa = "montando os cortes"
-        rodar_skill(t, "fazer", nome, "--estilo", "tweet" if p.estilo != "classico" else "classico")
+        t.resultado.update({"nome": nome, "live": live, "momentos": momentos, "estilo": estilo})
+        # grava a lista na hora de rodar (não ao enfileirar): outra montagem da mesma live na fila não troca os números
+        (TRABALHO / nome / "escolhidos.json").write_text(json.dumps(momentos, ensure_ascii=False, indent=2),
+                                                        encoding="utf-8")
+        try:
+            rodar_skill(t, "fazer", nome, "--estilo", estilo, *(["--so", so] if so else []))
+        except ErroSkill as e:
+            m = re.search(r"--so ([\d,]+)", e.saida)
+            if e.codigo != 4 or not m:
+                raise
+            t.resultado["faltaram"] = m.group(1)
+            n = len(m.group(1).split(","))
+            raise RuntimeError(f"{n} corte(s) não baixaram (o YouTube recusou o trecho); os outros estão prontos. "
+                               "Espere uns minutos e clique em \"Refazer os que faltaram\".") from None
         t.etapa = "pronto"
 
-    return enfileirar(Tarefa("fazer", f"{len(p.momentos)} corte(s): {orig.titulo}"), trabalho).resumo()
+    return trabalho
+
+
+@app.post("/api/tarefas/{tid}/refazer")
+def refazer(tid: int):
+    """Monta só os cortes que faltaram numa montagem (fazer --so), sem repetir os que já saíram."""
+    orig = TAREFAS.get(tid)
+    r = orig.resultado if orig else {}
+    if not r.get("faltaram"):
+        raise HTTPException(404, "Essa tarefa não tem corte faltando.")
+    if r.get("refeita"):
+        raise HTTPException(409, "Já mandei refazer. Acompanhe na lista de tarefas.")
+    r["refeita"] = True
+    n = len(r["faltaram"].split(","))
+    return enfileirar(Tarefa("fazer", f"refazer {n} corte(s): {r['live']}"),
+                      _montar(r["nome"], r["live"], r["momentos"], r["estilo"], r["faltaram"])).resumo()
 
 
 @app.get("/api/tarefas")
@@ -248,30 +287,110 @@ class PedidoAgendarDia(BaseModel):
 
 @app.post("/api/agendar-dia")
 def agendar_dia(p: PedidoAgendarDia):
-    horarios = p.horarios or os.getenv("HORARIOS_POSTAGEM", acoes.HORARIOS_PADRAO)
-    plano = acoes.planejar_dia(date.fromisoformat(p.dia), horarios)
-    if not plano:
+    """Os cortes pendentes do dia vão pros próximos horários livres, com as mesmas regras anti-spam do automático."""
+    regras = auto.ler_regras()
+    if p.horarios:
+        regras["horarios"] = p.horarios
+    dia = date.fromisoformat(p.dia)
+    plano, sem_vaga = auto.planejar(regras=regras, dia=dia)
+    if not plano and not sem_vaga:
         raise HTTPException(400, "Nada pendente nesse dia.")
+    if not plano:
+        raise HTTPException(400, f"Sem horário livre até daqui a {regras['dias_a_frente']} dia(s): "
+                                 f"já tem {regras['max_por_dia']} post(s) por dia agendados. Tente amanhã.")
 
     def trabalho(t: Tarefa):
-        erros = []
-        for i, item in enumerate(plano, 1):
-            video, quando = item["video"], item["quando"]
-            t.etapa = f"{i}/{len(plano)}: {video.name}"
-            if quando is None:
-                t.escrever(f"{video.name}: sem horário livre nesse dia")
-                erros.append(video.name)
-                continue
-            t.escrever(f"{video.name} -> {quando:%d/%m %H:%M}")
-            for rede, r in acoes.postar_em_todas(video, quando, list(acoes.REDES)).items():
-                t.escrever(f"   {rede}: {r}")
-                if r.startswith("ERRO"):
-                    erros.append(f"{video.name} ({rede})")
+        plano, sem_vaga = auto.planejar(regras=regras, dia=dia)   # de novo: pode ter mudado enquanto esperava
+        erros = auto.executar(plano, log=t.escrever)
+        for v in sem_vaga:
+            t.escrever(f"{v.name}: sem horário livre nos próximos dias, fica pra depois")
         if erros:
-            raise RuntimeError("Falhou: " + ", ".join(erros))
-        t.etapa = "tudo agendado"
+            raise RuntimeError("Falhou: " + "; ".join(erros))
+        t.etapa = f"{len(plano)} agendado(s)" + (f", {len(sem_vaga)} sem vaga ainda" if sem_vaga else "")
 
-    return enfileirar(Tarefa("postar", f"agendar o dia {p.dia} ({horarios})"), trabalho, fila="postagem").resumo()
+    return enfileirar(Tarefa("postar", f"agendar os pendentes de {p.dia}"), trabalho, fila="postagem").resumo()
+
+
+# =============================================================== postagem automática
+# Com o app aberto, de 10 em 10 min: corte pronto (e revisado: passou a carência) vai pro próximo horário livre.
+AUTO = {"ultima": None, "resultado": "", "erro": "", "pausado_ate": 0.0, "na_fila": False}
+PAUSA_SE_ERRO = 3600     # o Buffer recusou: espera 1 h antes de tentar de novo (não fica reenviando vídeo)
+
+
+def _rodar_auto(t: Tarefa):
+    try:
+        t.etapa = "agendando no Buffer"
+        plano, sem_vaga = auto.planejar()
+        erros = auto.executar(plano, log=t.escrever)
+        AUTO["ultima"] = datetime.now(acoes.BAHIA).isoformat(timespec="minutes")
+        if erros:
+            AUTO["erro"], AUTO["pausado_ate"] = "; ".join(erros), time.time() + PAUSA_SE_ERRO
+            raise RuntimeError("Falhou: " + "; ".join(erros))
+        AUTO["erro"] = ""
+        AUTO["resultado"] = f"{len(plano)} corte(s) agendado(s)" + (f", {len(sem_vaga)} esperando vaga" if sem_vaga else "")
+        t.etapa = AUTO["resultado"]
+    finally:
+        AUTO["na_fila"] = False
+
+
+def _enfileirar_auto(motivo: str) -> Tarefa | None:
+    if AUTO["na_fila"]:
+        return None
+    AUTO["na_fila"] = True
+    return enfileirar(Tarefa("postar", motivo), _rodar_auto, fila="postagem")
+
+
+def _piloto():
+    time.sleep(60)
+    while True:
+        try:
+            regras = auto.ler_regras()
+            if regras["automatico"] and time.time() >= AUTO["pausado_ate"] and auto.planejar(regras=regras)[0]:
+                _enfileirar_auto("postagem automática")
+        except Exception as e:  # pasta fora do ar, postagem.json quebrado...: mostra no app e tenta na próxima
+            AUTO["erro"] = f"{e.__class__.__name__}: {e}"
+        time.sleep(600)
+
+
+threading.Thread(target=_piloto, daemon=True).start()
+
+
+def _item(v: Path) -> dict:
+    return {"dia": v.parent.name, "arquivo": v.name}
+
+
+@app.get("/api/auto")
+def ver_auto():
+    regras = auto.ler_regras()
+    plano, sem_vaga = auto.planejar(regras=regras)
+    pausa = datetime.fromtimestamp(AUTO["pausado_ate"], acoes.BAHIA).isoformat(timespec="minutes") \
+        if AUTO["pausado_ate"] > time.time() else None
+    return {"regras": regras, "estado": {**AUTO, "pausado_ate": pausa}, "aviso": auto.aviso(regras),
+            "plano": [{**_item(i["video"]), "quando": {r: f"{q:%d/%m %H:%M}" for r, q in i["quando"].items()}}
+                      for i in plano],
+            "sem_vaga": [_item(v) for v in sem_vaga]}
+
+
+@app.put("/api/auto")
+def salvar_auto(novas: dict):
+    if novas.get("automatico") and not os.getenv("BUFFER_ACCESS_TOKEN", "").strip():
+        raise HTTPException(400, "Falta a chave do Buffer (BUFFER_ACCESS_TOKEN no .env) pra postar sozinho.")
+    try:
+        return auto.salvar_regras(novas)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/auto/agora")
+def auto_agora():
+    """Roda a fila agora (mesmo com o automático desligado) e tira a pausa de erro."""
+    if not auto.planejar()[0]:
+        raise HTTPException(400, "Nada pra agendar agora: a fila está vazia ou sem horário livre.")
+    AUTO["pausado_ate"] = 0.0
+    t = _enfileirar_auto("agendar a fila agora")
+    if not t:
+        raise HTTPException(409, "Já tem uma postagem automática na fila.")
+    return t.resumo()
 
 
 @app.get("/api/postagens")

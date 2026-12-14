@@ -23,10 +23,16 @@ O topo do app mostra ✓/✗ pra Skill, Claude e Buffer.
 - **Novo corte**: cola o link (ou busca as últimas lives e vídeos do Coringa) → o app baixa, transcreve e o Claude sugere momentos →
   você marca quais viram vídeo, ajusta o título e manda montar.
 - **Cortes do dia**: assiste, edita título/legenda/hashtags, posta agora, agenda num horário ou descarta
-  (vai pra `descartados`, não apaga). "Agendar o dia" põe os pendentes em 12h, 18h e 21h.
-- **Postagens**: status de cada post no Buffer (agendado / publicado / erro) com o link.
+  (vai pra `descartados`, não apaga). "Agendar os pendentes do dia" põe eles nos próximos horários livres, com as
+  regras da postagem automática.
+- **Postagens**: liga a **postagem automática** (corte pronto vai sozinho pro próximo horário livre, sem cara de
+  spam: poucos por dia, distância entre eles, minuto sorteado por rede; regras em `postador/README.md`), mostra a
+  fila com os horários e o status de cada post no Buffer (agendado / publicado / erro) com o link. O automático só
+  roda com o app aberto.
 - **Histórico**: anota views e retenção; o Claude lê isso pra repetir o que funcionou.
 - **Tarefas** (lateral): progresso ao vivo e log de cada etapa. Edição roda uma por vez; postagem tem fila própria.
+  Se o YouTube recusar o trecho de algum corte, os outros saem e aparece **"Refazer os que faltaram"**: monta só
+  esses, sem repetir os prontos.
 
 ## Código
 ```

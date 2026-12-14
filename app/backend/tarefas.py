@@ -87,8 +87,16 @@ def enfileirar(tarefa: Tarefa, funcao: Callable[[Tarefa], None], fila: str = "ed
     return tarefa
 
 
+class ErroSkill(RuntimeError):
+    """A skill saiu com erro. Guarda a saída inteira e o código (ex.: 4 = faltou corte no fazer)."""
+
+    def __init__(self, msg: str, saida: str, codigo: int):
+        super().__init__(msg)
+        self.saida, self.codigo = saida, codigo
+
+
 def rodar_skill(tarefa: Tarefa, *args: str) -> str:
-    """Roda vnz.cmd ARGS mostrando a saída no log da tarefa. Devolve a saída inteira; erro se falhar."""
+    """Roda vnz.cmd ARGS mostrando a saída no log da tarefa. Devolve a saída inteira; ErroSkill se falhar."""
     if not VNZ_CMD.exists():
         raise RuntimeError(f"Skill não instalada ({VNZ_CMD} não existe). Rode o instalar.ps1 da skill.")
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
@@ -96,7 +104,7 @@ def rodar_skill(tarefa: Tarefa, *args: str) -> str:
                          env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     tudo, buf = [], b""
     while True:
-        pedaco = p.stdout.read(256)
+        pedaco = p.stdout.read1(4096)   # o que já chegou (read(256) segurava as últimas linhas do log)
         if not pedaco:
             break
         buf += pedaco
@@ -110,7 +118,8 @@ def rodar_skill(tarefa: Tarefa, *args: str) -> str:
         txt = buf.decode("utf-8", errors="replace")
         tudo.append(txt)
         tarefa.escrever(txt)
-    if p.wait() != 0:
+    codigo = p.wait()
+    if codigo != 0:
         ultimas = [x for x in tudo if x.strip()][-3:]
-        raise RuntimeError(" / ".join(ultimas) or f"vnz {args[0]} falhou")
+        raise ErroSkill(" / ".join(ultimas) or f"vnz {args[0]} falhou", "\n".join(tudo), codigo)
     return "\n".join(tudo)

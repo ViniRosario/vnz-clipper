@@ -1,7 +1,8 @@
-"""Ações do postador usadas pela linha de comando e pelo app: agendar, postar, registro e status."""
+"""Ações do postador usadas pela linha de comando e pelo app: postar, registro e status (o plano de horários fica
+em auto.py)."""
 import json
 import os
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import buffer
@@ -38,8 +39,9 @@ def chave(video: Path) -> str:
     return f"{video.parent.name}/{video.name}"
 
 
-def postar_em_todas(video: Path, quando: datetime | None, redes: list[str]) -> dict:
-    """Agenda o vídeo em cada rede que ainda não tem. Devolve {rede: "ok id" | "já agendado" | "ERRO ..."}."""
+def postar_em_todas(video: Path, quando: datetime | dict | None, redes: list[str]) -> dict:
+    """Agenda o vídeo em cada rede que ainda não tem. quando: um horário pra todas, ou {rede: horário} (a postagem
+    automática sorteia um minuto diferente por rede). Devolve {rede: "ok id" | "já agendado" | "ERRO ..."}."""
     corte = Corte.do_arquivo(video)
     reg = ler_registro()
     feito = reg.setdefault(chave(video), {})
@@ -48,35 +50,15 @@ def postar_em_todas(video: Path, quando: datetime | None, redes: list[str]) -> d
         if nome in feito:
             res[nome] = f"já agendado antes ({feito[nome]['id']})"
             continue
+        q = quando.get(nome) if isinstance(quando, dict) else quando
         try:
-            pid = REDES[nome].postar(corte, quando)
-            feito[nome] = {"id": pid, "quando": (quando or datetime.now(BAHIA)).isoformat(timespec="minutes")}
+            pid = REDES[nome].postar(corte, q)
+            feito[nome] = {"id": pid, "quando": (q or datetime.now(BAHIA)).isoformat(timespec="minutes")}
             salvar_registro(reg)
             res[nome] = f"ok ({pid})"
         except Exception as e:  # uma rede falhar não impede as outras
             res[nome] = f"ERRO: {e}"
     return res
-
-
-def planejar_dia(dia: date, horarios: str = HORARIOS_PADRAO, redes: list[str] | None = None) -> list[dict]:
-    """Quais cortes do dia ainda faltam agendar e em qual horário livre cada um vai."""
-    redes = redes or list(REDES)
-    pasta = pasta_cortes() / dia.isoformat()
-    videos = sorted(v for v in pasta.glob("*.mp4") if not v.stem.endswith("_ig")) if pasta.exists() else []
-    reg = ler_registro()
-    pendentes = [v for v in videos if not all(r in reg.get(chave(v), {}) for r in redes)]
-    agora = datetime.now(BAHIA) + timedelta(minutes=10)
-    slots = [datetime.combine(dia, datetime.strptime(h.strip(), "%H:%M").time(), BAHIA)
-             for h in horarios.split(",") if h.strip()]
-    usados = {datetime.fromisoformat(r["quando"]) for v in reg.values() for r in v.values()}
-    livres = [h for h in slots if h > agora and h not in usados]
-    plano = []
-    for video in pendentes:
-        quando = next((datetime.fromisoformat(r["quando"]) for r in reg.get(chave(video), {}).values()), None)
-        if quando is None and livres:
-            quando = livres.pop(0)
-        plano.append({"video": video, "quando": quando})
-    return plano
 
 
 def status(ultimos: int = 15) -> list[dict]:

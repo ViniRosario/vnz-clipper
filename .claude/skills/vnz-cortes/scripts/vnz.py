@@ -83,6 +83,13 @@ def salvar_cfg(c):
     CONFIG.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def lembrar_cfg(chave, valor):
+    """Grava só uma chave no config.json (sem levar os padrões nem o VNZ_SAIDA de teste junto)."""
+    c = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+    c[chave] = valor
+    salvar_cfg(c)
+
+
 def slug(txt, limite=50):
     txt = unicodedata.normalize("NFKD", txt).encode("ascii", "ignore").decode()
     return re.sub(r"[^A-Za-z0-9]+", "-", txt).strip("-").lower()[:limite] or "video"
@@ -197,8 +204,18 @@ def ler_historico():
 
 
 def registrar(linha):
-    """historico.csv na pasta de saída: evita repetir tema/trecho e guarda espaço pras métricas."""
-    arq, campos, _ = ler_historico()
+    """historico.csv na pasta de saída: evita repetir tema/trecho e guarda espaço pras métricas.
+    Mesmo dia + mesmo arquivo (corte descartado no app e refeito com o mesmo número) troca a linha velha: senão o
+    app grava as métricas na linha do vídeo descartado."""
+    arq, campos, linhas = ler_historico()
+    chave = (linha.get("data"), linha.get("arquivo"))
+    if any((l.get("data"), l.get("arquivo")) == chave for l in linhas):
+        linhas = [l for l in linhas if (l.get("data"), l.get("arquivo")) != chave] + [linha]
+        with open(arq, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=campos, delimiter=";", extrasaction="ignore")
+            w.writeheader()
+            w.writerows({k: l.get(k) or "" for k in campos} for l in linhas)
+        return
     novo = not arq.exists()
     with open(arq, "a", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=campos, delimiter=";")
@@ -365,8 +382,13 @@ def volume_por_segundo(audio):
     return db
 
 
+_WHISPER = {}          # modelo carregado uma vez por execução (fazer com 3 cortes não carrega 3 vezes)
+_SEM_CUDA = False      # a placa já falhou nesta execução: não tenta de novo
+
+
 def whisper(audio, idioma=None, modelo=None, inicio=None, fim=None):
     """Palavras com tempo: [(ini, fim, palavra)]."""
+    global _SEM_CUDA
     from faster_whisper import WhisperModel
     modelo = modelo or cfg()["modelo_whisper"]
     local = MODELOS / f"faster-whisper-{modelo}"
@@ -380,7 +402,9 @@ def whisper(audio, idioma=None, modelo=None, inicio=None, fim=None):
     eco = re.sub(r"\W+", " ", (prompt or "").lower()).strip()[:25]
 
     def transcrever(device, tipo):
-        m = WhisperModel(modelo, device=device, compute_type=tipo)
+        if (modelo, device) not in _WHISPER:
+            _WHISPER[(modelo, device)] = WhisperModel(modelo, device=device, compute_type=tipo)
+        m = _WHISPER[(modelo, device)]
         segs, info = m.transcribe(str(audio), language=idioma, word_timestamps=True, vad_filter=True,
                                   condition_on_previous_text=False, initial_prompt=prompt, **kw)
         palavras, total, ult = [], info.duration or 1, -1
@@ -396,12 +420,20 @@ def whisper(audio, idioma=None, modelo=None, inicio=None, fim=None):
                 print(f"   transcrevendo… {pct}%", flush=True)
         return palavras
 
-    # placa NVIDIA sem as bibliotecas CUDA (cublas/cudnn) só falha no meio da transcrição: aí refaz na CPU
+    # Placa NVIDIA sem as bibliotecas CUDA (cublas/cudnn) só falha no meio da transcrição: aí refaz na CPU.
+    # Depois de falhar uma vez, NUNCA tenta a placa de novo: a 2ª tentativa no mesmo processo não dá erro, TRAVA
+    # pra sempre (o fazer com 2+ cortes parava no 2º). E o config guarda "whisper_dispositivo": "cpu" pras
+    # próximas vezes (volte pra "auto" se instalar as bibliotecas CUDA).
+    if _SEM_CUDA or cfg().get("whisper_dispositivo", "auto") == "cpu":
+        return transcrever("cpu", "int8")
     try:
         return transcrever("cuda", "float16")
     except Exception as e:
+        _SEM_CUDA = True
+        _WHISPER.pop((modelo, "cuda"), None)
         if "cuda" in str(e).lower() or "dll" in str(e).lower() or "cublas" in str(e).lower():
-            print("   (placa de vídeo sem CUDA: transcrevendo pelo processador)", flush=True)
+            print("   (placa de vídeo sem CUDA: transcrevendo pelo processador daqui pra frente)", flush=True)
+            lembrar_cfg("whisper_dispositivo", "cpu")
         return transcrever("cpu", "int8")
 
 
@@ -1222,14 +1254,19 @@ def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0, tweet=None, 
 
 def baixar_trecho(url, s, e, destino):
     print(f"   baixando só {hms(s)}–{hms(e)}…", flush=True)
-    try:
-        rodar(ytdlp() + ["-f", FORMATO, "--no-playlist", "--no-warnings", "-q", "--download-sections",
-                         f"*{s:.2f}-{e:.2f}", "--force-keyframes-at-cuts", "--merge-output-format", "mp4",
-                         "-o", destino, url], timeout=1800)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        pass
-    if Path(destino).exists() and duracao(destino) > 1:
-        return
+    # O YouTube às vezes recusa (403) e minutos depois libera o mesmo trecho: espera e tenta de novo.
+    for tentativa in range(3):
+        if tentativa:
+            print(f"   o YouTube recusou; tento de novo em {20 * tentativa}s…", flush=True)
+            time.sleep(20 * tentativa)
+        try:
+            rodar(ytdlp() + ["-f", FORMATO, "--no-playlist", "--no-warnings", "-q", "--download-sections",
+                             f"*{s:.2f}-{e:.2f}", "--force-keyframes-at-cuts", "--merge-output-format", "mp4",
+                             "-o", destino, url], timeout=1800)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        if Path(destino).exists() and duracao(destino) > 1:
+            return
     print("   tentando de outro jeito…", flush=True)
     r = subprocess.run(ytdlp() + ["-f", FORMATO, "-g", "--no-playlist", "--no-warnings", url],
                        capture_output=True, text=True)
@@ -1373,7 +1410,11 @@ def fazer(a):
     estilo = getattr(a, "estilo", None) or c.get("estilo", "tweet")
     versao_ig = estilo == "tweet" and c.get("versao_ig", True)
     fonte_tw = fontes_tweet(pasta / "fontes") if estilo == "tweet" else None
+    so = {int(x) for x in re.findall(r"\d+", getattr(a, "so", None) or "")}   # --so 3  ou  --so 1,3
+    falhas = []
     for i, m in enumerate(escolhidos, 1):
+        if so and i not in so:
+            continue
         s, e = seg(m["inicio"]), seg(m["fim"])
         g = m.get("gancho") or {}
         gs, ge = (seg(g["inicio"]), seg(g["fim"])) if g.get("inicio") and g.get("fim") else (None, None)
@@ -1385,7 +1426,13 @@ def fazer(a):
         print(f"\n[{i}/{len(escolhidos)}] {m['titulo']}")
         bruto = pasta / f"trecho_{i:02d}.mp4"
         if not bruto.exists() or duracao(bruto) < 1:
-            baixar_trecho(info["url"], ini_dl, fim_dl, str(bruto))
+            try:
+                baixar_trecho(info["url"], ini_dl, fim_dl, str(bruto))
+            except (subprocess.CalledProcessError, SystemExit):
+                bruto.unlink(missing_ok=True)          # pedaço quebrado: na próxima vez baixa do zero
+                print("   ✗ não consegui baixar esse trecho. Pulei e sigo com os outros.", flush=True)
+                falhas.append(i)
+                continue
         off = ini_dl
         print("   ouvindo o trecho pra legenda exata…", flush=True)
         palavras = whisper(bruto, cfg()["idioma"])
@@ -1447,6 +1494,11 @@ def fazer(a):
                    "duracao_s": round(dur), "tipo": m.get("tipo", ""), "nota": m.get("nota", ""),
                    "gancho": tipo_gancho(m["titulo"], flash), "comentarios": " | ".join(t for _, _, t in coments),
                    "congela": cong.get("texto", "") if jc else ""})
+    if falhas:
+        lista = ",".join(map(str, falhas))
+        print(f"\nFALTOU {len(falhas)} corte(s): o download não deu. Os outros estão em {saida_dia}.\n"
+              f"Pra fazer só o que faltou, sem repetir os prontos:  vnz fazer {a.nome} --so {lista}")
+        sys.exit(4)
     print(f"\nCORTES PRONTOS em {saida_dia}")
 
 
@@ -1677,6 +1729,7 @@ def main():
     p.add_argument("nome")
     p.add_argument("--estilo", choices=["tweet", "classico"],
                    help="tweet = cartão branco do canal (padrão); classico = vídeo em tela cheia")
+    p.add_argument("--so", help="só esses momentos do escolhidos.json (ex.: 3 ou 1,3), pra refazer o que faltou")
     p.set_defaults(f=fazer)
     p = sub.add_parser("narrar")
     p.add_argument("roteiro")

@@ -102,6 +102,19 @@ button.mini { padding: 4px 9px; font-size: 12px; }
 .selo.scheduled, .selo.sending { background: #142338; color: var(--azul); }
 .selo.error { background: #3a1414; color: #ff7b7b; }
 
+/* ---- postagem automática */
+.regras { margin-top: 12px; }
+.regras input:not([type=checkbox]) { flex: 0 0 auto; min-width: 0; width: 70px; }
+.regras input.largo { width: 170px; }
+#bloco-auto .linha + .linha { margin-top: 10px; }
+.interruptor { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
+.interruptor input { width: 18px; height: 18px; accent-color: var(--verde); }
+.interruptor.ligado { color: var(--verde); }
+h3.sub { margin: 16px 0 8px; }
+.fila-item { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; background: var(--painel2); border-radius: 8px; margin-bottom: 6px; }
+.fila-item b { font-size: 13px; }
+.aviso-auto { color: #ff7b7b; }
+
 /* ---- postagens / histórico */
 .post { background: var(--painel); border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px 14px; margin-bottom: 10px; }
 .post .redes { margin-top: 6px; }
@@ -117,6 +130,7 @@ td input.obs { width: 180px; }
 .tarefa .tt { font-weight: 600; word-break: break-word; }
 .tarefa .et { color: var(--fraco); font-size: 12px; margin-top: 3px; }
 .tarefa .err { color: #ff7b7b; font-size: 12px; margin-top: 4px; word-break: break-word; }
+.tarefa .refazer { margin-top: 8px; }
 .tarefa .rodape-t { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
 .barra { height: 4px; background: var(--painel2); border-radius: 4px; overflow: hidden; margin-top: 6px; }
 .barra i { display: block; height: 100%; background: var(--amarelo); transition: width .4s; }

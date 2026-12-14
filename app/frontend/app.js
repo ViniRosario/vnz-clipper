@@ -30,7 +30,7 @@ const dur = (s) => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m =
 const mil = (n) => (n == null ? "?" : n >= 1e6 ? (n / 1e6).toFixed(1) + " mi" : n >= 1e3 ? Math.round(n / 1e3) + " mil" : n);
 
 // ------------------------------------------------------------------ abas
-const carregar = { cortes: carregarCortes, postagens: carregarPostagens, historico: carregarHistorico };
+const carregar = { cortes: carregarCortes, postagens: () => { carregarAuto(); carregarPostagens(); }, historico: carregarHistorico };
 $("#abas").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-aba]");
   if (!b) return;
@@ -47,8 +47,10 @@ async function carregarEstado() {
   $("#saude").innerHTML =
     chip(ESTADO.skill, "Skill", "skill de cortes instalada") +
     chip(ESTADO.claude, "Claude", ESTADO.claude ? "Claude Code instalado" : "instale o Claude Code (veja o README do app)") +
-    chip(ESTADO.buffer, "Buffer", ESTADO.buffer ? "chave do Buffer no .env" : "falta BUFFER_ACCESS_TOKEN no .env");
-  $("#agendar-dia").textContent = `Agendar o dia (${ESTADO.horarios.replaceAll(",", ", ")})`;
+    chip(ESTADO.buffer, "Buffer", ESTADO.buffer ? "chave do Buffer no .env" : "falta BUFFER_ACCESS_TOKEN no .env") +
+    (ESTADO.auto ? `<span class="chip ok" title="postagem automática ligada (aba Postagens)">✓ Postagem auto</span>` : "");
+  $("#agendar-dia").textContent = "Agendar os pendentes do dia";
+  $("#agendar-dia").title = `Próximos horários livres (${ESTADO.horarios.replaceAll(",", ", ")}), com as regras da postagem automática`;
 }
 
 // ------------------------------------------------------------------ novo corte
@@ -152,23 +154,40 @@ async function atualizarTarefas() {
       <div class="et">${esc(t.etapa || t.tipo)}</div>
       ${t.status === "rodando" ? `<div class="barra ${indef ? "indef" : ""}"><i style="width:${t.progresso || 0}%"></i></div>` : ""}
       ${t.erro ? `<div class="err">${esc(t.erro)}</div>` : ""}
+      ${t.resultado?.faltaram && !t.resultado.refeita && t.status === "erro"
+        ? `<button class="mini primario refazer" data-refazer="${t.id}">Refazer os que faltaram</button>` : ""}
       <div class="rodape-t"><span class="st ${esc(t.status.replace(" ", "-"))}">${esc(t.status)}</span>
         <button class="mini" data-log="${t.id}">log</button></div>
     </div>`;
   }).join("") : `<p class="vazio">Nada rodando.</p>`;
 
+  // painel de escolha de uma live que já foi mandada pra montagem (por outra aba, por exemplo) sai da tela
+  for (const div of document.querySelectorAll("#escolhas [data-tarefa]")) {
+    const t = lista.find((x) => String(x.id) === div.dataset.tarefa);
+    if (!t || t.status !== "aguardando") div.remove();
+  }
   for (const t of lista) {
     if (t.tipo === "novo" && t.status === "aguardando") desenharEscolha(t);
     const antes = statusAnterior[t.id];
     if (antes && antes !== t.status) {
       if (t.status === "ok" && t.tipo === "fazer") { aviso("Cortes prontos! Veja em Cortes do dia."); if (abaAtiva() === "cortes") carregarCortes(); }
       if (t.status === "ok" && t.tipo === "postar") { aviso("Enviado pro Buffer."); if (abaAtiva() === "cortes") carregarCortes(); }
-      if (t.status === "erro") aviso(`Falhou: ${t.titulo}`, true);
+      if (t.status === "erro" && t.resultado?.faltaram) {
+        aviso(`Alguns cortes ficaram prontos, mas ${t.resultado.faltaram.split(",").length} faltou(aram): use "Refazer os que faltaram" em Tarefas.`, true);
+        if (abaAtiva() === "cortes") carregarCortes();
+      } else if (t.status === "erro") aviso(`Falhou: ${t.titulo}`, true);
     }
     statusAnterior[t.id] = t.status;
   }
 }
 $("#tarefas").addEventListener("click", async (e) => {
+  const r = e.target.closest("button[data-refazer]");
+  if (r) {
+    r.disabled = true;
+    try { await api("POST", `/api/tarefas/${r.dataset.refazer}/refazer`); aviso("Na fila: montando só os que faltaram."); atualizarTarefas(); }
+    catch (err) { r.disabled = false; aviso(err.message, true); }
+    return;
+  }
   const b = e.target.closest("button[data-log]");
   if (!b) return;
   const t = await api("GET", `/api/tarefas/${b.dataset.log}`);
@@ -254,9 +273,71 @@ async function desenharCortes() {
 
 $("#agendar-dia").addEventListener("click", async () => {
   const dia = $("#dia").value;
-  if (!confirm(`Agendar todos os cortes pendentes de ${dia.split("-").reverse().join("/")} nos horários ${ESTADO.horarios}?`)) return;
-  try { await api("POST", "/api/agendar-dia", { dia }); aviso("Agendando o dia no Buffer…"); atualizarTarefas(); }
+  if (!confirm(`Agendar os cortes pendentes de ${dia.split("-").reverse().join("/")} nos próximos horários livres (${ESTADO.horarios})?\n\nSegue as regras da postagem automática: no máximo alguns por dia em cada rede, com distância entre eles.`)) return;
+  try { await api("POST", "/api/agendar-dia", { dia }); aviso("Agendando no Buffer…"); atualizarTarefas(); }
   catch (e) { aviso(e.message, true); }
+});
+
+// ------------------------------------------------------------------ postagem automática
+async function carregarAuto() {
+  let a;
+  try { a = await api("GET", "/api/auto"); } catch (e) { $("#auto-estado").textContent = e.message; return; }
+  const r = a.regras;
+  $("#auto-ligado").checked = r.automatico;
+  $("#auto-rotulo").textContent = r.automatico ? "ligada" : "desligada";
+  $("#auto-ligado").closest("label").classList.toggle("ligado", r.automatico);
+  $("#auto-horarios").value = r.horarios;
+  $("#auto-max").value = r.max_por_dia;
+  $("#auto-intervalo").value = r.intervalo_h;
+  $("#auto-variacao").value = r.variacao_min;
+  $("#auto-carencia").value = r.carencia_min;
+  document.querySelectorAll(".auto-rede").forEach((c) => (c.checked = r.redes.includes(c.value)));
+
+  const e = a.estado;
+  const hora = (iso) => (iso ? iso.slice(11, 16) : "");
+  $("#auto-estado").innerHTML = (a.aviso ? `<div class="aviso-auto">⚠ ${esc(a.aviso)}</div>` : "") + (e.erro
+    ? `<span class="aviso-auto">⚠ ${esc(e.erro)}</span>${e.pausado_ate ? ` · tenta de novo às ${hora(e.pausado_ate)}` : ""}`
+    : e.ultima ? `Última rodada às ${hora(e.ultima)}: ${esc(e.resultado)}.` : "");
+
+  const nome = (x) => esc(x.arquivo.replace(/\.mp4$/, ""));
+  $("#auto-plano").innerHTML = (a.plano.length ? a.plano.map((p) => `
+      <div class="fila-item"><b>${nome(p)}</b><small class="vazio">${esc(p.dia.split("-").reverse().join("/"))}</small>
+        <span class="espaco"></span>
+        <div class="redes">${Object.entries(p.quando).map(([rede, q]) => `<span class="selo">${REDES[rede]} ${esc(q)}</span>`).join("")}</div>
+      </div>`).join("")
+    : `<p class="vazio">Nada esperando. Corte pronto há menos de ${r.carencia_min} min, ou com mais de ${r.validade_dias} dias, não aparece aqui.</p>`) +
+    (a.sem_vaga.length ? `<p class="vazio">${a.sem_vaga.length} corte(s) sem vaga até ${r.dias_a_frente ? "amanhã" : "o fim do dia"}: entram quando abrir horário.</p>` : "");
+}
+
+const num = (s) => ($(s).value.trim() === "" ? undefined : +$(s).value);   // campo vazio: mantém o que estava
+const regrasDaTela = () => ({
+  horarios: $("#auto-horarios").value, max_por_dia: num("#auto-max"), intervalo_h: num("#auto-intervalo"),
+  variacao_min: num("#auto-variacao"), carencia_min: num("#auto-carencia"),
+  redes: [...document.querySelectorAll(".auto-rede:checked")].map((c) => c.value),
+});
+
+$("#auto-ligado").addEventListener("change", async (e) => {
+  const ligar = e.target.checked;
+  if (ligar && !confirm("Ligar a postagem automática?\n\nCom o app aberto, os cortes prontos vão sozinhos pro Buffer nos próximos horários livres.")) {
+    e.target.checked = false;
+    return;
+  }
+  try {
+    await api("PUT", "/api/auto", { automatico: ligar });
+    aviso(ligar ? "Postagem automática ligada. Deixe o app aberto." : "Postagem automática desligada.");
+  } catch (err) { aviso(err.message, true); }
+  carregarAuto();
+  carregarEstado();
+});
+$("#auto-salvar").addEventListener("click", async () => {
+  try { await api("PUT", "/api/auto", regrasDaTela()); aviso("Regras salvas."); } catch (err) { aviso(err.message, true); }
+  carregarAuto();
+  carregarEstado();
+});
+$("#auto-agora").addEventListener("click", async () => {
+  if (!confirm("Mandar agora pro Buffer os cortes da fila, nos horários mostrados?")) return;
+  try { await api("POST", "/api/auto/agora"); aviso("Agendando a fila no Buffer…"); atualizarTarefas(); }
+  catch (err) { aviso(err.message, true); }
 });
 
 // ------------------------------------------------------------------ postagens

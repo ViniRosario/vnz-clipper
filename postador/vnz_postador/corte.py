@@ -10,6 +10,7 @@ _SECOES = {
     "pergunta": r"PERGUNTA",
     "hashtags": r"HASHTAGS",
 }
+MAX_HASHTAGS = 5
 
 
 @dataclass
@@ -61,9 +62,16 @@ class Corte:
             out[chave] = texto[fim:prox].strip()
         return out
 
+    def tags(self) -> str:
+        """No máximo 5 hashtags, sem repetir: é o limite do Instagram, e mais que isso tem cara de spam em todas."""
+        unicas = {}
+        for t in self.hashtags:
+            unicas.setdefault(t.lower(), t)
+        return " ".join(list(unicas.values())[:MAX_HASHTAGS])
+
     def texto_curto(self) -> str:
         """Legenda pro TikTok e Reels: legenda + hashtags + crédito."""
-        return "\n\n".join(x for x in (self.legenda, " ".join(self.hashtags), self.rodape) if x)
+        return "\n\n".join(x for x in (self.legenda, self.tags(), self.rodape) if x)
 
     def descricao_youtube(self) -> str:
-        return "\n\n".join(x for x in (self.legenda, self.rodape, " ".join(self.hashtags)) if x)
+        return "\n\n".join(x for x in (self.legenda, self.rodape, self.tags()) if x)

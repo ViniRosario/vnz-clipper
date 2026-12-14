@@ -1,19 +1,20 @@
 """Postador do VNZ Cortes: agenda os cortes da skill no TikTok, Instagram e YouTube pelo Buffer.
 
   python -m vnz_postador canais                      confere a chave e mostra os canais conectados no Buffer
-  python -m vnz_postador agendar [--dia AAAA-MM-DD] [--simular]   agenda os cortes do dia (padrão 12h, 18h, 21h)
+  python -m vnz_postador auto [--simular]            agenda a fila (cortes prontos dos últimos dias) nos próximos
+                                                     horários livres, com as regras anti-spam do postagem.json
+  python -m vnz_postador agendar [--dia AAAA-MM-DD] [--simular]   o mesmo, só com os cortes de um dia
   python -m vnz_postador postar VIDEO.mp4 [--quando "AAAA-MM-DD HH:MM"]   um vídeo só (sem --quando: agora)
   python -m vnz_postador status                      situação dos posts agendados (agendado / publicado / erro)
 """
 import argparse
-import os
 import sys
 from datetime import date, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import acoes, buffer
+from . import acoes, auto, buffer
 from .corte import Corte
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -42,25 +43,27 @@ def cmd_postar(a) -> None:
 
 
 def cmd_agendar(a) -> None:
-    dia = date.fromisoformat(a.dia) if a.dia else date.today()
-    plano = acoes.planejar_dia(dia, a.horarios, a.redes.split(","))
-    if not plano:
-        print(f"Nada pendente em {acoes.pasta_cortes() / dia.isoformat()}.")
+    """agendar (um dia) e auto (a fila toda) usam o mesmo plano: próximos horários livres, regras anti-spam."""
+    regras = auto.ler_regras()
+    if getattr(a, "horarios", None):
+        regras["horarios"] = a.horarios
+    if getattr(a, "redes", None):
+        regras["redes"] = [r for r in a.redes.split(",") if r in acoes.REDES]
+    dia = (date.fromisoformat(a.dia) if a.dia else date.today()) if a.cmd == "agendar" else None
+    plano, sem_vaga = auto.planejar(regras=regras, dia=dia)
+    if not plano and not sem_vaga:
+        print("Nada pendente" + (f" em {acoes.pasta_cortes() / dia.isoformat()}." if dia else " na fila."))
         return
-    ok = True
-    for item in plano:
-        video, quando = item["video"], item["quando"]
-        if quando is None:
-            print(f"{video.name}: sem horário livre nesse dia (use --dia de amanhã ou postar --quando).")
-            ok = False
-            continue
-        print(f"{video.name} -> {quando:%d/%m %H:%M}")
-        if a.simular:
-            c = Corte.do_arquivo(video)
+    for video in sem_vaga:
+        print(f"{video.name}: sem horário livre até daqui a {regras['dias_a_frente']} dia(s); fica pra depois.")
+    if a.simular:
+        for item in plano:
+            c = Corte.do_arquivo(item["video"])
+            print(f"{item['video'].name}: " + ", ".join(f"{r} {t:%d/%m %H:%M}" for r, t in item["quando"].items()))
             print(f"   YouTube: {c.titulo}\n   TikTok/Reels: {c.legenda}")
-            continue
-        ok &= mostrar(acoes.postar_em_todas(video, quando, a.redes.split(",")))
-    sys.exit(0 if ok else 1)
+        return
+    erros = auto.executar(plano)
+    sys.exit(1 if erros else 0)
 
 
 def cmd_status(_a) -> None:
@@ -86,10 +89,13 @@ def main() -> None:
     s.set_defaults(f=cmd_postar)
     s = sub.add_parser("agendar")
     s.add_argument("--dia", help="AAAA-MM-DD (padrão: hoje)")
-    s.add_argument("--horarios", default=os.getenv("HORARIOS_POSTAGEM", acoes.HORARIOS_PADRAO))
-    s.add_argument("--redes", default="tiktok,instagram,youtube")
+    s.add_argument("--horarios", help="ex.: 12:00,18:00,21:00 (padrão: o do postagem.json / .env)")
+    s.add_argument("--redes", help="ex.: tiktok,youtube (padrão: as do postagem.json)")
     s.add_argument("--simular", action="store_true", help="só mostra o que seria agendado, sem postar")
     s.set_defaults(f=cmd_agendar)
+    s = sub.add_parser("auto")
+    s.add_argument("--simular", action="store_true", help="só mostra o que seria agendado, sem postar")
+    s.set_defaults(f=cmd_agendar, dia=None)
     sub.add_parser("status").set_defaults(f=cmd_status)
     a = p.parse_args()
     try:

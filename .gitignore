@@ -5,6 +5,9 @@
 client_secret*.json
 token*.json
 
+# config pessoal do modo automático (modelo: config.example.yaml)
+config.yaml
+
 # python
 __pycache__/
 *.pyc

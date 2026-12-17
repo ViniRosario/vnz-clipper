@@ -13,6 +13,10 @@ RAIZ = Path(__file__).resolve().parents[2]
 SKILL_MD = RAIZ / ".claude" / "skills" / "vnz-cortes" / "SKILL.md"
 
 
+class ErroClaude(RuntimeError):
+    """O Claude não respondeu (sem instalação, login ou limite): tentar com outro vídeo não adianta."""
+
+
 def achar_claude() -> str | None:
     """Caminho do Claude Code de linha de comando (instalador nativo põe em ~/.local/bin)."""
     for c in (shutil.which("claude"), Path.home() / ".local" / "bin" / "claude.exe",
@@ -41,17 +45,20 @@ def _json_da_resposta(texto: str):
     return json.loads(t)
 
 
-def escolher_momentos(pasta_trabalho: Path, quantos: int, pasta_cortes: Path, log=print) -> list[dict]:
+def escolher_momentos(pasta_trabalho: Path, quantos: int, pasta_cortes: Path, log=print,
+                      usados: list[str] = ()) -> list[dict]:
+    """usados: títulos já escolhidos que ainda não estão no historico.csv (fila do modo automático)."""
     claude = achar_claude()
     if not claude:
-        raise RuntimeError("Claude Code não está instalado neste PC. Instale com o comando do README do app e "
-                           "faça login uma vez rodando 'claude' no terminal.")
+        raise ErroClaude("Claude Code não está instalado neste PC. Instale com o comando do README do app e "
+                         "faça login uma vez rodando 'claude' no terminal.")
     candidatos = (pasta_trabalho / "candidatos.txt").read_text(encoding="utf-8")
     regras = SKILL_MD.read_text(encoding="utf-8")
     pedido = quantos + 2
+    fila = "".join(f"\n- {t}" for t in usados)
     contexto = (
         f"# REGRAS DO CANAL (SKILL.md)\n{regras}\n\n"
-        f"# VÍDEOS JÁ POSTADOS (não repita tema nem trecho)\n{_historico_recente(pasta_cortes)}\n\n"
+        f"# VÍDEOS JÁ POSTADOS (não repita tema nem trecho)\n{_historico_recente(pasta_cortes)}{fila}\n\n"
         f"# CANDIDATOS DA LIVE\n{candidatos}\n"
     )
     instrucao = (
@@ -67,14 +74,17 @@ def escolher_momentos(pasta_trabalho: Path, quantos: int, pasta_cortes: Path, lo
         f"nenhum texto antes ou depois. Não use ferramentas."
     )
     log(f"pedindo {pedido} momentos ao Claude…")
-    r = subprocess.run([claude, "-p", instrucao, "--output-format", "text"], input=contexto, text=True,
-                       encoding="utf-8", errors="replace", capture_output=True, timeout=900,
+    # sem ferramentas nem conectores: os candidatos trazem comentários de estranhos, e a resposta vira legenda pública
+    r = subprocess.run([claude, "-p", instrucao, "--output-format", "text", "--tools", "", "--strict-mcp-config"],
+                       input=contexto, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=900,
                        cwd=str(pasta_trabalho), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if r.returncode != 0:
         msg = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or ["erro desconhecido"]
         if "login" in msg[0].lower() or "auth" in msg[0].lower():
-            raise RuntimeError("O Claude Code precisa de login: abra um terminal, rode 'claude' e entre na conta.")
-        raise RuntimeError(f"Claude Code falhou: {msg[0]}")
+            raise ErroClaude("O Claude Code precisa de login: abra um terminal, rode 'claude' e entre na conta.")
+        if "too long" in msg[0].lower():
+            raise RuntimeError("a transcrição desse vídeo não coube no pedido ao Claude")
+        raise ErroClaude(f"Claude Code falhou: {msg[0]}")
     momentos = _json_da_resposta(r.stdout)
     momentos = [m for m in momentos if isinstance(m, dict) and m.get("inicio") and m.get("fim") and m.get("titulo")]
     momentos.sort(key=lambda m: -int(m.get("nota") or 0))

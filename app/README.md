@@ -22,13 +22,17 @@ O topo do app mostra ✓/✗ pra Skill, Claude e Buffer.
 ## Telas
 - **Novo corte**: cola o link (ou busca as últimas lives e vídeos do Coringa) → o app baixa, transcreve e o Claude sugere momentos →
   você marca quais viram vídeo, ajusta o título e manda montar.
+- **Automático**: troca entre **Manual** e **Automático**, liga/desliga a aprovação, roda o modo automático na hora
+  ("Rodar agora") e mostra os cortes esperando você **aprovar ou descartar**, a fila de hoje e a reserva (momentos bons
+  guardados pros próximos dias). No Automático, aprovar já agenda no próximo horário livre. O que você muda aqui fica no
+  `config.yaml` da raiz. Pra rodar todo dia sozinho, veja o `README.md` da raiz.
 - **Cortes do dia**: assiste, edita título/legenda/hashtags, posta agora, agenda num horário ou descarta
-  (vai pra `descartados`, não apaga). "Agendar os pendentes do dia" põe eles nos próximos horários livres, com as
+  (vai pra `descartados`, não apaga). "Agendar os que faltam do dia" põe eles nos próximos horários livres, com as
   regras da postagem automática.
-- **Postagens**: liga a **postagem automática** (corte pronto vai sozinho pro próximo horário livre, sem cara de
-  spam: poucos por dia, distância entre eles, minuto sorteado por rede; regras em `postador/README.md`), mostra a
-  fila com os horários e o status de cada post no Buffer (agendado / publicado / erro) com o link. O automático só
-  roda com o app aberto.
+- **Postagens**: liga a **postagem automática** (todo corte pronto, inclusive os feitos à mão, vai sozinho pro próximo
+  horário livre, sem cara de spam: poucos por dia, distância entre eles, minuto sorteado por rede; regras em `postador/README.md`), mostra a
+  fila com os horários e o status de cada post no Buffer (agendado / publicado / erro) com o link. A postagem
+  automática só roda com o app aberto.
 - **Histórico**: anota views e retenção; o Claude lê isso pra repetir o que funcionou.
 - **Tarefas** (lateral): progresso ao vivo e log de cada etapa. Edição roda uma por vez; postagem tem fila própria.
   Se o YouTube recusar o trecho de algum corte, os outros saem e aparece **"Refazer os que faltaram"**: monta só
@@ -40,6 +44,7 @@ backend/
   main.py        # rotas /api/* e serve o frontend
   tarefas.py     # filas em segundo plano (edição e postagem) + log ao vivo da skill
   escolha_ia.py  # chama o Claude Code (claude -p) com a SKILL.md + candidatos.txt -> momentos.json
+                 # o modo automático em si fica em ../clipper
 frontend/        # HTML + CSS + JS puros (sem build)
 abrir.cmd        # liga o servidor e abre o navegador
 ```

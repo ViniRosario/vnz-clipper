@@ -1,0 +1,137 @@
+"""ESCOLHER: transcreve os vídeos mais promissores, pede os momentos ao Claude e separa os do dia.
+
+Momento bom que sobra fica na reserva do banco e entra nos próximos dias, sem transcrever nada de novo.
+"""
+from __future__ import annotations
+
+import re
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Callable
+
+from . import buscar
+from .banco import Banco, segundos
+from .config import RAIZ
+
+sys.path.insert(0, str(RAIZ / "app" / "backend"))
+from escolha_ia import ErroClaude, escolher_momentos  # noqa: E402
+
+DUR_CORTE = (8, 180)                                # segundos: os mesmos limites do `vnz fazer`
+PEDIR = {"live": 5, "video": 3, "clipe": 1}         # quantos momentos pedir de cada tipo
+PROGRESSO = re.compile(r"^frame=|speed=|transcrevendo… \d+%")
+TRABALHO = Path.home() / "vnz-cortes" / "trabalho"
+
+Processar = Callable[[dict], tuple]                 # recebe o vídeo, devolve (pasta de trabalho, momentos)
+
+
+def valido(m: dict, v: dict, nota_minima: int) -> bool:
+    try:
+        ini, fim, nota = segundos(m["inicio"]), segundos(m["fim"]), int(m["nota"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (DUR_CORTE[0] <= fim - ini <= DUR_CORTE[1] and 0 <= ini and fim <= v["duracao"] + 2
+            and nota >= nota_minima and bool(m.get("titulo")))
+
+
+def saida_no_log(log) -> SimpleNamespace:
+    """O rodar_skill do app escreve numa Tarefa; aqui a saída da skill vai pro log da rodada, sem as porcentagens."""
+    def escrever(linha: str) -> None:
+        if linha.strip() and not PROGRESSO.search(linha):
+            log(linha)
+    return SimpleNamespace(escrever=escrever)
+
+
+def limpar(pasta: Path, *padroes: str) -> None:
+    """Apaga downloads grandes que já cumpriram o papel (se precisar de novo, a skill baixa outra vez)."""
+    for padrao in padroes:
+        for arq in pasta.glob(padrao):
+            try:
+                arq.unlink()
+            except OSError:         # aberto em outro programa: fica pra próxima
+                pass
+
+
+def processador(cfg: dict, banco: Banco, pasta_cortes: Path, log) -> Processar:
+    """O processar de verdade: baixa o áudio, transcreve (só os picos, em live longa) e pergunta ao Claude."""
+    from tarefas import rodar_skill
+
+    def processar(v: dict) -> tuple[str, list[dict]]:
+        saida = rodar_skill(saida_no_log(log), "preparar", v["url"], "--picos", str(cfg["picos_por_live"]))
+        m = re.search(r"trabalho[\\/]([^\\/\r\n]+)[\\/]candidatos\.txt", saida)
+        if not m:
+            raise RuntimeError("não achei a pasta de trabalho na saída do preparar")
+        usados = [c["titulo"] for s in ("escolhido", "reserva") for c in banco.cortes(s)]
+        pasta = TRABALHO / m.group(1)
+        momentos = escolher_momentos(pasta, PEDIR[v["tipo"]], pasta_cortes, log, usados)
+        limpar(pasta, "audio.*", "chat.*")          # uma live de 10 h ocupa mais de 600 MB
+        return pasta.name, momentos
+
+    return processar
+
+
+def escolher(cfg: dict, banco: Banco, hoje: date, processar: Processar, log=print) -> None:
+    """Completa os cortes do dia. Rodar de novo no mesmo dia só preenche o que ainda falta."""
+    dia = hoje.isoformat()
+    tentados: set[str] = set()
+
+    def origem(v: dict) -> str:
+        return "novo" if buscar.eh_novo(v, cfg, hoje) else "acervo"
+
+    def faltam(qual: str) -> int:
+        do_dia = banco.do_dia(dia)
+        total = cfg["cortes_por_dia"] - len(do_dia)
+        if qual == "novo":
+            return min(total, cfg["novos_por_dia"] - sum(c["origem"] == "novo" for c in do_dia))
+        return total
+
+    def da_reserva(qual: str, quantos: int) -> None:
+        for c in banco.cortes("reserva"):           # já vem da maior nota pra menor
+            if quantos <= 0:
+                return
+            if origem(c["video"]) != qual or c["nota"] < cfg["nota_minima"]:
+                continue
+            if sum(x["video_id"] == c["video_id"] for x in banco.do_dia(dia)) >= cfg["max_por_video"]:
+                continue
+            banco.escolher(c["id"], dia, qual)
+            quantos -= 1
+
+    def encher(qual: str, fila: list[dict], limite: int) -> None:
+        da_reserva(qual, faltam(qual))
+        for v in fila:
+            if faltam(qual) <= 0 or len(tentados) >= limite:
+                return
+            tentados.add(v["id"])
+            log(f"[{len(tentados)}/{cfg['videos_por_rodada']}] {qual}: {v['titulo']}  ({v['url']})")
+            try:
+                pasta, momentos = processar(v)
+            except ErroClaude:
+                raise                               # sem o Claude nenhum vídeo vai dar certo: para a rodada
+            except Exception as e:
+                if buscar.TEMPORARIO.search(str(e)):
+                    raise RuntimeError("o YouTube está limitando (ou a internet caiu); tento de novo na próxima "
+                                       f"rodada ({str(e)[:200]})") from e
+                # um vídeo com problema não derruba os outros
+                banco.falhou(v["id"], str(e)[:250])
+                log(f"deu erro nesse vídeo, sigo com o próximo: {e}")
+                continue
+            bons = [m for m in momentos if valido(m, v, cfg["nota_minima"])]
+            guardados = banco.guardar_momentos(v["id"], bons)
+            banco.processado(v["id"], pasta)
+            log(f"{len(guardados)} momento(s) com nota {cfg['nota_minima']} ou mais")
+            da_reserva(qual, faltam(qual))
+
+    # deixa pelo menos um vídeo da rodada pro acervo: se os novos forem fracos, é ele que completa o dia
+    encher("novo", buscar.novos(banco, cfg, hoje), max(1, cfg["videos_por_rodada"] - 1))
+    encher("acervo", buscar.acervo(banco, cfg, hoje), cfg["videos_por_rodada"])
+    da_reserva("novo", faltam("acervo"))            # acervo não deu conta: usa o novo que sobrou
+
+
+def resumo(c: dict) -> str:
+    """O corte escolhido em texto, pra mostrar no fim da rodada."""
+    v, m = c["video"], c["momento"]
+    return (f"nota {c['nota']} | {c['origem']} | {c['titulo']}\n"
+            f"   fonte: {v['titulo']} ({v['publicado'] or 'sem data'}, {v['views']} views)\n"
+            f"   trecho: {timedelta(seconds=int(c['inicio']))}, {c['fim'] - c['inicio']:.0f} s | {v['url']}\n"
+            f"   por quê: {m.get('porque') or '-'}")

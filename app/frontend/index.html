@@ -12,6 +12,7 @@
     <div class="marca"><img src="/logo.png" alt=""><span>VNZ Clipper</span></div>
     <nav id="abas">
       <button data-aba="novo" class="ativa">Novo corte</button>
+      <button data-aba="automatico">Automático <span id="conta-pendentes" class="conta" hidden></span></button>
       <button data-aba="cortes">Cortes do dia</button>
       <button data-aba="postagens">Postagens</button>
       <button data-aba="historico">Histórico</button>
@@ -47,6 +48,38 @@
         </div>
       </section>
 
+      <!-- ============ MODO AUTOMÁTICO ============ -->
+      <section id="aba-automatico" class="aba" hidden>
+        <div class="bloco">
+          <div class="linha">
+            <h2>Modo</h2>
+            <div id="modo" class="chave" role="group" aria-label="Modo">
+              <button data-modo="manual">Manual</button>
+              <button data-modo="automatico">Automático</button>
+            </div>
+            <span class="espaco"></span>
+            <label class="interruptor"><input type="checkbox" id="aprovacao"><span>Aprovar antes de postar</span></label>
+            <button id="rodar-agora" class="primario">Rodar agora</button>
+          </div>
+          <p id="modo-texto" class="dica"></p>
+          <div id="modo-erro" class="aviso-auto"></div>
+        </div>
+
+        <h3 class="sub" id="titulo-pendentes">Esperando sua aprovação</h3>
+        <div id="lista-pendentes" class="grade-cortes"></div>
+
+        <div class="bloco filas">
+          <div>
+            <h3 id="titulo-hoje">Hoje</h3>
+            <div id="fila-hoje"></div>
+          </div>
+          <div>
+            <h3>Reserva</h3>
+            <div id="fila-reserva"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- ============ CORTES DO DIA ============ -->
       <section id="aba-cortes" class="aba" hidden>
         <div class="bloco linha topo-cortes">
@@ -64,9 +97,10 @@
             <h2>Postagem automática</h2><span class="espaco"></span>
             <label class="interruptor"><input type="checkbox" id="auto-ligado"><span id="auto-rotulo">desligada</span></label>
           </div>
-          <p class="dica">Ligada (com o app aberto), cada corte pronto vai sozinho pro próximo horário livre no Buffer.
-            Ele espera um tempo antes de entrar, pra você assistir e descartar se não gostar. As regras abaixo evitam cara de spam:
-            poucos posts por dia, distância entre um e outro e um minuto sorteado em cada rede.</p>
+          <p class="dica">Ligada (com o app aberto), cada corte pronto vai sozinho pro próximo horário livre no Buffer, inclusive os
+            que você monta à mão: esses esperam um tempo antes, pra você assistir e descartar se não gostar. No modo Automático, os cortes
+            dele já vão sozinhos mesmo com isto desligado. As regras abaixo valem pros dois e evitam cara de spam: poucos posts por dia,
+            distância entre um e outro e um minuto sorteado em cada rede.</p>
           <div class="linha regras">
             <label class="pequeno">Horários <input id="auto-horarios" class="largo" placeholder="12:00,18:00,21:00"></label>
             <label class="pequeno" title="contando os postados à mão">Máx. por dia por rede <input id="auto-max" type="number" min="1" max="10"></label>

@@ -30,7 +30,7 @@ const dur = (s) => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m =
 const mil = (n) => (n == null ? "?" : n >= 1e6 ? (n / 1e6).toFixed(1) + " mi" : n >= 1e3 ? Math.round(n / 1e3) + " mil" : n);
 
 // ------------------------------------------------------------------ abas
-const carregar = { cortes: carregarCortes, postagens: () => { carregarAuto(); carregarPostagens(); }, historico: carregarHistorico };
+const carregar = { automatico: carregarModo, cortes: carregarCortes, postagens: () => { carregarAuto(); carregarPostagens(); }, historico: carregarHistorico };
 $("#abas").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-aba]");
   if (!b) return;
@@ -48,8 +48,12 @@ async function carregarEstado() {
     chip(ESTADO.skill, "Skill", "skill de cortes instalada") +
     chip(ESTADO.claude, "Claude", ESTADO.claude ? "Claude Code instalado" : "instale o Claude Code (veja o README do app)") +
     chip(ESTADO.buffer, "Buffer", ESTADO.buffer ? "chave do Buffer no .env" : "falta BUFFER_ACCESS_TOKEN no .env") +
-    (ESTADO.auto ? `<span class="chip ok" title="postagem automática ligada (aba Postagens)">✓ Postagem auto</span>` : "");
-  $("#agendar-dia").textContent = "Agendar os pendentes do dia";
+    (ESTADO.auto ? `<span class="chip ok" title="postagem automática ligada (aba Postagens)">✓ Postagem auto</span>` : "") +
+    `<span class="chip" title="troque na aba Automático">Modo ${ESTADO.modo === "automatico" ? "automático" : "manual"}</span>`;
+  $("#conta-pendentes").textContent = ESTADO.pendentes;
+  $("#conta-pendentes").hidden = !ESTADO.pendentes;
+  $("#conta-pendentes").title = "cortes esperando sua aprovação";
+  $("#agendar-dia").textContent = "Agendar os que faltam do dia";
   $("#agendar-dia").title = `Próximos horários livres (${ESTADO.horarios.replaceAll(",", ", ")}), com as regras da postagem automática`;
 }
 
@@ -176,6 +180,11 @@ async function atualizarTarefas() {
         aviso(`Alguns cortes ficaram prontos, mas ${t.resultado.faltaram.split(",").length} faltou(aram): use "Refazer os que faltaram" em Tarefas.`, true);
         if (abaAtiva() === "cortes") carregarCortes();
       } else if (t.status === "erro") aviso(`Falhou: ${t.titulo}`, true);
+      if (t.tipo === "auto") {
+        if (t.status === "ok") aviso("Rodada pronta! Veja na aba Automático.");
+        carregarEstado();
+        if (abaAtiva() === "automatico") carregarModo();
+      }
     }
     statusAnterior[t.id] = t.status;
   }
@@ -218,21 +227,38 @@ async function desenharCortes() {
   const caixa = $("#lista-cortes");
   const lista = await api("GET", "/api/cortes?dia=" + dia);
   if (!lista.length) { caixa.innerHTML = `<p class="vazio">Nenhum corte nesse dia.</p>`; return; }
-  const padrao = `${dia}T${(ESTADO.horarios || "12:00").split(",")[0]}`;
+  desenharCartoes(caixa, lista);
+}
+
+const relogio = (s) => [s / 3600, (s % 3600) / 60, s % 60].map((x) => String(Math.floor(x)).padStart(2, "0")).join(":");
+const linkSeguro = (u) => (/^https?:\/\//.test(u || "") ? esc(u) : "#");
+
+// de onde veio um corte do modo automático e por que foi escolhido
+const origemCorte = (f) => (f.id ? `
+        <div class="redes"><span class="nota">${esc(f.nota)}</span>
+          <span class="selo">${f.origem === "novo" ? "vídeo novo" : "acervo"}</span>
+          <a class="selo" href="${linkSeguro(f.fonte)}" target="_blank" rel="noopener">${esc(f.inicio)} no original ↗</a></div>
+        <p class="porque">${esc(f.porque)}</p>` : "");
+
+function desenharCartoes(caixa, lista) {
+  const hora = (ESTADO.horarios || "12:00").split(",")[0];
   caixa.innerHTML = lista.map((c, i) => {
     const postado = Object.keys(c.postado).length > 0;
-    return `<div class="corte" data-i="${i}">
+    const padrao = `${c.dia < ESTADO.hoje ? ESTADO.hoje : c.dia}T${hora}`;
+    return `<div class="corte ${c.pendente && !postado ? "pendente" : ""}" data-i="${i}">
       <video src="/midia/${encodeURIComponent(c.dia)}/${encodeURIComponent(c.arquivo)}" controls preload="metadata"></video>
       <div class="campos">
         <div class="nome">${esc(c.arquivo.replace(/\.mp4$/, ""))} <small class="vazio">· ${c.mb} MB</small></div>
-        <div class="redes">${selosRedes(c.postado)}</div>
+        <div class="redes">${c.pendente && !postado ? `<span class="selo pendente">esperando aprovação</span>` : ""}${selosRedes(c.postado)}</div>
+        ${origemCorte(c.ficha)}
         <label>Título do YouTube Shorts</label><input class="f-titulo" value="${esc(c.titulo)}" maxlength="100">
         <label>Legenda (TikTok e Reels)</label><textarea class="f-legenda" rows="2">${esc(c.legenda)}</textarea>
         <label>Hashtags</label><input class="f-hashtags" value="${esc(c.hashtags)}">
         <label>Pergunta pra fixar nos comentários</label><input class="f-pergunta" value="${esc(c.pergunta)}">
         <div class="acoes">
+          ${c.pendente && !postado ? `<button class="primario mini aprovar">Aprovar</button>` : ""}
           <button class="salvar mini" ${postado ? "disabled" : ""}>Salvar textos</button>
-          <button class="primario mini agora" ${postado ? "disabled" : ""}>Postar agora</button>
+          <button class="${c.pendente ? "" : "primario"} mini agora" ${postado ? "disabled" : ""}>Postar agora</button>
           <input type="datetime-local" class="quando" value="${padrao}" ${postado ? "disabled" : ""}>
           <button class="mini agendar" ${postado ? "disabled" : ""}>Agendar</button>
           <span class="espaco"></span>
@@ -247,6 +273,28 @@ async function desenharCortes() {
     const textos = () => ({ titulo: $(".f-titulo", el).value, legenda: $(".f-legenda", el).value,
       hashtags: $(".f-hashtags", el).value, pergunta: $(".f-pergunta", el).value });
     const salvar = () => api("PUT", `/api/cortes/${c.dia}/${encodeURIComponent(c.arquivo)}`, textos());
+    // sem redesenhar os outros cartões: pode ter texto editado e ainda não salvo neles
+    const depois = (sumiu) => {
+      if (sumiu || caixa.id === "lista-pendentes") el.remove();
+      else {
+        el.classList.remove("pendente");
+        el.querySelectorAll(".aprovar, .selo.pendente").forEach((x) => x.remove());
+        $(".agora", el).classList.add("primario");
+      }
+      carregarEstado();
+      if (abaAtiva() === "automatico") carregarModo({ cartoes: !caixa.children.length });
+    };
+    if ($(".aprovar", el)) $(".aprovar", el).onclick = async () => {
+      try {
+        await salvar();
+        const r = await api("POST", `/api/cortes/${c.dia}/${encodeURIComponent(c.arquivo)}/aprovar`);
+        aviso(r.quando ? `Aprovado: sai ${r.quando.replace(" ", " às ")}. Enviando pro Buffer…`
+          : ESTADO.auto || ESTADO.modo === "automatico" ? "Aprovado, mas não tem horário livre agora: entra quando abrir vaga."
+          : "Aprovado. Agora é só agendar em Cortes do dia.");
+        depois(false);
+        if (r.quando) atualizarTarefas();
+      } catch (e) { aviso(e.message, true); }
+    };
     $(".salvar", el).onclick = async () => { try { await salvar(); aviso("Textos salvos."); } catch (e) { aviso(e.message, true); } };
     const postar = async (quando) => {
       try {
@@ -255,6 +303,7 @@ async function desenharCortes() {
         aviso(quando ? "Agendando no Buffer…" : "Enviando pro Buffer (sai em ~2 min)…");
         el.querySelectorAll("button, input, textarea").forEach((x) => (x.disabled = true));
         atualizarTarefas();
+        carregarEstado();
       } catch (e) { aviso(e.message, true); }
     };
     $(".agora", el).onclick = () => confirm(`Postar AGORA nas 3 redes?\n\n${c.arquivo}`) && postar(null);
@@ -265,7 +314,9 @@ async function desenharCortes() {
     };
     $(".descartar", el).onclick = async () => {
       if (!confirm("Descartar este corte? Ele vai pra pasta 'descartados' (não é apagado).")) return;
-      try { await api("POST", `/api/cortes/${c.dia}/${encodeURIComponent(c.arquivo)}/descartar`); el.remove(); aviso("Descartado."); }
+      try { await api("POST", `/api/cortes/${c.dia}/${encodeURIComponent(c.arquivo)}/descartar`);
+        aviso(c.ficha.id ? "Descartado. A próxima rodada traz outro no lugar." : "Descartado.");
+        depois(true); }
       catch (e) { aviso(e.message, true); }
     };
   });
@@ -275,6 +326,70 @@ $("#agendar-dia").addEventListener("click", async () => {
   const dia = $("#dia").value;
   if (!confirm(`Agendar os cortes pendentes de ${dia.split("-").reverse().join("/")} nos próximos horários livres (${ESTADO.horarios})?\n\nSegue as regras da postagem automática: no máximo alguns por dia em cada rede, com distância entre eles.`)) return;
   try { await api("POST", "/api/agendar-dia", { dia }); aviso("Agendando no Buffer…"); atualizarTarefas(); }
+  catch (e) { aviso(e.message, true); }
+});
+
+// ------------------------------------------------------------------ modo automático
+async function carregarModo({ cartoes = true } = {}) {
+  let a;
+  try { a = await api("GET", "/api/automatico"); } catch (e) { $("#modo-erro").textContent = e.message; return; }
+  const auto = a.modo === "automatico";
+  document.querySelectorAll("#modo button").forEach((b) => {
+    b.classList.toggle("ativa", b.dataset.modo === a.modo);
+    b.setAttribute("aria-pressed", b.dataset.modo === a.modo);
+  });
+  $("#aprovacao").checked = a.modo_aprovacao;
+  $("#aprovacao").closest("label").classList.toggle("ligado", a.modo_aprovacao);
+  $("#rodar-agora").disabled = a.rodando;
+  $("#rodar-agora").textContent = a.rodando ? "Rodando…" : "Rodar agora";
+  $("#modo-texto").textContent = (auto
+    ? (a.agendado_as ? `Automático: todo dia às ${a.agendado_as} o PC acha, escolhe e monta os cortes sozinho.`
+      : "Automático, mas ainda sem horário no Windows: rode scripts\\agendar-auto.ps1 uma vez (veja o README) ou clique em Rodar agora.")
+    : "Manual: você escolhe a live em Novo corte. Rodar agora faz uma rodada do automático só desta vez, sem postar.")
+    + (a.modo_aprovacao ? (auto ? " Corte aprovado vai sozinho pro próximo horário livre; sem aprovar, nada é postado." : " Nada é postado sem você aprovar.")
+      : (auto ? " Aprovação desligada: os próximos cortes são postados sem você assistir." : " Aprovação desligada: os próximos cortes já saem liberados pra postar."));
+  $("#modo-erro").textContent = a.erro ? `⚠ ${a.erro}. Enquanto isso vale a configuração padrão.` : "";
+
+  const caixa = $("#lista-pendentes");
+  if (cartoes && a.pendentes.length) desenharCartoes(caixa, a.pendentes);
+  else if (!a.pendentes.length) caixa.innerHTML = `<p class="vazio">Nenhum corte esperando aprovação.</p>`;
+
+  const item = (c, extra) => `<div class="fila-item"><span class="nota">${esc(c.nota)}</span><b>${esc(c.titulo)}</b>
+      <span class="espaco"></span>${extra}
+      <small>${esc(c.video)} · ${relogio(c.inicio)} · <a href="${linkSeguro(c.url)}" target="_blank" rel="noopener">abrir</a></small></div>`;
+  $("#titulo-hoje").textContent = `Hoje (${a.hoje.length} de ${a.cortes_por_dia})`;
+  $("#fila-hoje").innerHTML = a.hoje.map((c) => item(c, c.situacao === "agendado" ? `<div class="redes">${selosRedes(c.postado)}</div>`
+    : `<span class="selo ${c.situacao === "esperando aprovação" ? "pendente" : ""}">${esc(c.situacao)}</span>`)).join("")
+    || `<p class="vazio">Nada escolhido pra hoje ainda.</p>`;
+  $("#fila-reserva").innerHTML = a.reserva.map((c) => item(c, "")).join("")
+    || `<p class="vazio">Vazia. Momento bom que sobra numa rodada fica aqui pros próximos dias.</p>`;
+}
+
+async function mudarModo(novo, msg) {
+  try { await api("PUT", "/api/automatico", novo); aviso(msg); } catch (e) { aviso(e.message, true); }
+  carregarModo();
+  carregarEstado();
+}
+$("#modo").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-modo]");
+  if (!b || b.classList.contains("ativa")) return;
+  if (b.dataset.modo === "automatico" && !$("#aprovacao").checked
+    && !confirm("A aprovação está desligada: os próximos cortes vão pras redes sem você assistir.\n\nTrocar pro automático assim mesmo?")) return;
+  mudarModo({ modo: b.dataset.modo }, `Modo ${b.textContent.toLowerCase()}.`);
+});
+$("#aprovacao").addEventListener("change", (e) => {
+  const ligar = e.target.checked;
+  if (!ligar && !confirm("Desligar a aprovação?\n\nOs próximos cortes automáticos já saem liberados: no modo Automático, vão pras redes sem você assistir.")) {
+    e.target.checked = true;
+    return;
+  }
+  mudarModo({ modo_aprovacao: ligar }, ligar ? "Aprovação ligada." : "Aprovação desligada. Os que já estavam esperando continuam esperando.");
+});
+$("#rodar-agora").addEventListener("click", async () => {
+  if (!confirm("Rodar agora? Leva uns 20 minutos ou mais e usa bastante o PC. Só completa o que falta de hoje. "
+    + (ESTADO.modo !== "automatico" ? "Nada é postado."
+      : $("#aprovacao").checked ? "No fim, os cortes que você já aprovou são agendados." : "No fim, os cortes são agendados sem passar por você."))) return;
+  try { await api("POST", "/api/automatico/rodar"); aviso("Rodando. Acompanhe em Tarefas →"); atualizarTarefas(); carregarModo({ cartoes: false }); }
   catch (e) { aviso(e.message, true); }
 });
 
@@ -318,7 +433,7 @@ const regrasDaTela = () => ({
 
 $("#auto-ligado").addEventListener("change", async (e) => {
   const ligar = e.target.checked;
-  if (ligar && !confirm("Ligar a postagem automática?\n\nCom o app aberto, os cortes prontos vão sozinhos pro Buffer nos próximos horários livres.")) {
+  if (ligar && !confirm("Ligar a postagem automática?\n\nCom o app aberto, os cortes prontos vão sozinhos pro Buffer nos próximos horários livres, inclusive os que você monta à mão.")) {
     e.target.checked = false;
     return;
   }

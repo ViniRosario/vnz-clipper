@@ -1,4 +1,5 @@
 """Representa um corte pronto da skill (.mp4 + .txt com o mesmo nome)."""
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,6 +28,26 @@ class Corte:
         """Versão do Instagram (tela cheia, sem borda): 'NN - TITULO_ig.mp4' ao lado do vídeo, se existir."""
         p = self.video.with_name(self.video.stem + "_ig.mp4")
         return p if p.exists() else None
+
+    @property
+    def pendente(self) -> bool:
+        """Feito pelo modo automático e ainda sem aprovação (ficha .json ao lado do vídeo). Ficha ilegível conta como
+        pendente: na dúvida, não posta sozinho. Corte sem ficha é de antes do modo automático: liberado."""
+        return self.video.with_suffix(".json").exists() and self.ficha().get("aprovacao") != "aprovado"
+
+    def ficha(self) -> dict:
+        """O .json que a skill deixa ao lado do vídeo (fonte, trecho, nota, aprovação). {} se não tem ou não dá pra ler."""
+        try:
+            f = json.loads(self.video.with_suffix(".json").read_text(encoding="utf-8"))
+            return f if isinstance(f, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def mudar_ficha(self, **campos) -> None:
+        """Troca campos da ficha. Corte antigo, sem ficha, continua sem."""
+        arq = self.video.with_suffix(".json")
+        if arq.exists():
+            arq.write_text(json.dumps({**self.ficha(), **campos}, ensure_ascii=False, indent=2), encoding="utf-8")
 
     @classmethod
     def do_arquivo(cls, video: Path) -> "Corte":

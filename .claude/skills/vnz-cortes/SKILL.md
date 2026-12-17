@@ -42,7 +42,9 @@ Saída, por corte, em `pasta_saida\AAAA-MM-DD\`:
 - `NN - TÍTULO.mp4`: estilo tweet, pro **TikTok e YouTube Shorts**;
 - `NN - TÍTULO_ig.mp4`: tela cheia, sem borda, pro **Instagram Reels**;
 - `NN - TÍTULO.txt`: diz qual arquivo vai em qual rede + título do Shorts, legenda, pergunta pra fixar, hashtags e
-  crédito.
+  crédito;
+- `NN - TÍTULO.json`: ficha do corte (fonte, trecho, nota, se foi feito à mão ou pelo modo automático e se já foi
+  aprovado). Não apague: é ela que segura a postagem de um corte automático sem aprovação.
 
 Pasta padrão no Windows: `D:\Criada por mim\Work\GTA 6 Curiosidades`. Mudar: `pasta "CAMINHO"`.
 Tudo vai também pro `historico.csv` dessa pasta (uma linha por corte, com colunas pras métricas; seção 4).
@@ -72,6 +74,8 @@ Quando aparecer **TUDO PRONTO**, diga onde os vídeos vão ser salvos.
    Marcas no texto: `[ALTO +XdB]` grito/susto; `[CHAT xN]` o chat ficou N vezes mais rápido logo depois da fala
    (a plateia reagiu); `[CITADO Nx]` esse minuto foi citado nos comentários do vídeo. O cabeçalho de cada trecho
    mostra o ritmo do chat e quanto o trecho é "mais repetido" no YouTube. **Peso alto pra `[CHAT x3]`+ e `[CITADO]`.**
+   Live longa (3 h+) com pressa: `preparar LINK --picos 12` transcreve só os 12 picos (minutos em vez de horas). Nesse
+   modo não existe `blocos/`: se o Vini quiser a live inteira, rode sem `--picos`.
 3. Escreva `momentos.json` na mesma pasta com uns 2 momentos a mais do que o pedido (formato abaixo), **com
    `comentarios` em todos** e `congela` onde tiver um pico engraçado.
 4. `escolher NOME --manter N` (fica só com nota 85+; `--nota-min 75` baixa o corte se o Vini pedir) → `fazer NOME`

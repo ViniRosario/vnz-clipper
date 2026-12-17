@@ -5,13 +5,16 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from clipper.trava import trava
+
 from . import buffer
 from .corte import Corte
 from .redes import instagram_buffer, tiktok_buffer, youtube_buffer
 
 REDES = {"tiktok": tiktok_buffer, "instagram": instagram_buffer, "youtube": youtube_buffer}
 BAHIA = timezone(timedelta(hours=-3))   # horário da Bahia (sem horário de verão)
-HORARIOS_PADRAO = "12:00,18:00,21:00"
+TRAVA = Path.home() / "vnz-cortes" / "postagem.lock"
+ESPERA = 2 * 60 * 20                    # até 20 min (a trava tenta 2x por segundo): é o tempo de subir vários vídeos
 
 
 def pasta_cortes() -> Path:
@@ -39,7 +42,17 @@ def chave(video: Path) -> str:
     return f"{video.parent.name}/{video.name}"
 
 
+def trava_postagem():
+    """Uma postagem por vez, entre app, terminal e rodada agendada: sem isto, dois pegavam o mesmo corte ou horário."""
+    return trava(TRAVA, ESPERA, "tem outra postagem em andamento há mais de 20 min")
+
+
 def postar_em_todas(video: Path, quando: datetime | dict | None, redes: list[str]) -> dict:
+    with trava_postagem():
+        return postar_sem_trava(video, quando, redes)
+
+
+def postar_sem_trava(video: Path, quando: datetime | dict | None, redes: list[str]) -> dict:
     """Agenda o vídeo em cada rede que ainda não tem. quando: um horário pra todas, ou {rede: horário} (a postagem
     automática sorteia um minuto diferente por rede). Devolve {rede: "ok id" | "já agendado" | "ERRO ..."}."""
     corte = Corte.do_arquivo(video)

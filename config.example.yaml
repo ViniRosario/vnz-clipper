@@ -1,0 +1,43 @@
+# Config do modo automático (python -m clipper.auto). Copie para config.yaml e mude o que quiser.
+# Sem o config.yaml vale exatamente o que está aqui. Segredos (chaves, tokens) NUNCA aqui: só no .env.
+
+# manual: só roda quando você manda. automatico: a rodada do dia roda sozinha no horário agendado.
+# Dá pra trocar no app, na aba Automático.
+modo: manual
+
+# Onde buscar
+canais:
+  - https://www.youtube.com/@LOUDCoringa
+  - https://www.twitch.tv/coringa       # a Twitch dele não guarda lives: daqui saem só os clipes mais vistos
+
+# Palavras que ganham prioridade no acervo, separadas por vírgula (ex.: "gta 6, gta vi"). Vazio = qualquer assunto.
+tema: ""
+
+# Quanto por dia
+cortes_por_dia: 3
+novos_por_dia: 2          # o resto vem do acervo; se não tiver novo bom, o acervo completa
+nota_minima: 85           # sem momento bom o bastante, saem menos cortes
+max_por_video: 2          # no mesmo dia, no máximo N cortes do mesmo vídeo
+
+# Busca
+dias_novo: 7              # publicado há até N dias conta como "novo"
+videos_por_rodada: 4      # no máximo N vídeos transcritos por rodada (é a parte demorada)
+acervo_abrir: 15          # a cada rodada, abre os detalhes (likes, heatmap) de mais N vídeos antigos
+picos_por_live: 12        # em live longa, só transcreve os N picos (2 min e meio cada)
+
+# on = o corte automático espera você aprovar antes de poder ser postado. off = já sai aprovado.
+modo_aprovacao: on
+
+# Postagem pelo Buffer: no modo automático, o corte aprovado vai sozinho pro próximo horário livre.
+# Dá pra mudar no app, na aba Postagens.
+horarios_postagem: "12:00,18:00,21:00"   # horário da Bahia; tenha pelo menos um horário por corte do dia
+redes: tiktok, instagram, youtube
+posts_por_dia: 3          # no máximo N por rede no mesmo dia, contando os feitos à mão
+intervalo_h: 2            # pelo menos N horas entre dois posts na mesma rede
+variacao_min: 20          # cada rede sai num minuto sorteado até ±N do horário: nada de 12:00 cravado todo dia
+dias_a_frente: 1          # agenda até N dias depois de hoje (o Buffer grátis guarda só 10 posts por rede)
+validade_dias: 5          # corte com mais de N dias não vai sozinho: o assunto já esfriou
+
+# Cortes que você monta à mão: on = com o app aberto, eles também são agendados sozinhos.
+postagem_automatica: off
+carencia_min: 30          # e só depois de prontos há N minutos, pra dar tempo de assistir

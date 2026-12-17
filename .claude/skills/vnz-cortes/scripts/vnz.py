@@ -5,7 +5,8 @@ Comandos (use o atalho:  Windows  & "$HOME\\vnz-cortes\\vnz.cmd" COMANDO   |   M
   instalar                         instala/atualiza tudo (Python do app, ffmpeg, detector de rosto, baixador)
   pasta [CAMINHO]                  mostra ou muda a pasta onde os cortes prontos são salvos
   buscar [--termo "algo"]          últimas lives/vídeos dos canais do config ("canais"); com --termo, busca no YouTube
-  preparar LINK [--idioma pt]      baixa o áudio, transcreve e marca os trechos mais quentes (candidatos.txt)
+  preparar LINK [--idioma pt]      baixa o áudio, transcreve e marca os trechos mais quentes (candidatos.txt);
+                                   --picos 12: em live longa, transcreve só os 12 picos (minutos em vez de horas)
   escolher NOME [--manter 3]       lê momentos.json (escrito pela IA), tira sobreposição e fica com os de nota 85+
   fazer NOME                       monta os cortes (corte seco, gancho, comentários, congela, legenda, título):
                                    NN - TITULO.mp4 (TikTok/Shorts) e NN - TITULO_ig.mp4 (Instagram, tela cheia)
@@ -61,6 +62,7 @@ FOLGA = 0.12                      # quanto de respiro fica antes/depois de cada 
 ZOOM = 1.12                       # zoom de "punch-in" alternado a cada corte (quebra de padrão)
 TROCA_CENA = (2.2, 3.4)           # modo curiosidade: troca de cena a cada 2,2–3,4 s
 DUR_COMENT = 2.0                  # quanto tempo cada comentário do canal fica na tela
+ANTES_PICO, DEPOIS_PICO = 45, 105 # cada trecho quente da live: 45 s antes e 105 s depois do começo do pico
 ZOOM_CONGELA = 1.8                # zoom no quadro congelado (na câmera, quando tem)
 
 
@@ -542,6 +544,38 @@ def juntar_sinais(info, pasta, procs, espera=900):
     return out
 
 
+def vale_picos(dur, picos):
+    """--picos só compensa em live longa; num vídeo curto os picos somados dariam quase o vídeo inteiro."""
+    return bool(picos) and dur > 1.3 * picos * (ANTES_PICO + DEPOIS_PICO)
+
+
+def espalhar_picos(calor, n):
+    """Os n inícios mais quentes de [(nota, início)], sem um cair dentro da janela do outro."""
+    inicios = []
+    for _, ini in sorted(calor, reverse=True):
+        if len(inicios) >= n:
+            break
+        if all(abs(ini - x) > ANTES_PICO + DEPOIS_PICO for x in inicios):
+            inicios.append(ini)
+    return inicios
+
+
+def janela_do_pico(ini, dur):
+    return max(0, ini - ANTES_PICO), min(dur, ini + DEPOIS_PICO)
+
+
+def transcrever_picos(audio, janelas, pasta, idioma):
+    """Transcreve só esses trechos, com os tempos da live. Recorta cada um num wav: dar a live inteira pro whisper
+    com clip_timestamps carrega as 10 h na memória e ainda desliga o filtro de silêncio."""
+    palavras, wav = [], pasta / "pico.wav"
+    for k, (s, e) in enumerate(sorted(janelas), 1):
+        print(f"   pico {k}/{len(janelas)} ({hms(s)})", flush=True)
+        rodar(["ffmpeg", "-y", "-v", "error", "-ss", s, "-t", e - s, "-i", audio, "-vn", "-ac", "1", "-ar", "16000", wav])
+        palavras += [(round(a + s, 2), round(b + s, 2), p) for a, b, p in whisper(wav, idioma)]
+    wav.unlink(missing_ok=True)
+    return palavras
+
+
 def preparar(a):
     garantir_ffmpeg()
     info = info_video(a.link)
@@ -563,12 +597,17 @@ def preparar(a):
                          "-o", pasta / "audio.%(ext)s", a.link])
         audio = next(iter(pasta.glob("audio.*")))
     trans = pasta / "transcricao.json"
-    if not trans.exists():
-        print("2/3 transcrevendo (live longa demora; deixe rodando)…", flush=True)
-        p = whisper(audio, a.idioma or cfg()["idioma"])
-        trans.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
-    palavras = [tuple(x) for x in json.loads(trans.read_text(encoding="utf-8"))]
-    print("3/3 achando os picos de reação…", flush=True)
+    # --picos: acha os picos só pelos sinais (volume, chat, comentários, heatmap) e transcreve só eles. Fica em
+    # outro arquivo pra um preparar normal depois não achar que a live inteira já foi transcrita.
+    so_picos = vale_picos(info.get("duration") or 0, getattr(a, "picos", None)) and not trans.exists()
+    palavras = []
+    if not so_picos:
+        if not trans.exists():
+            print("2/3 transcrevendo (live longa demora; deixe rodando)…", flush=True)
+            p = whisper(audio, a.idioma or cfg()["idioma"])
+            trans.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
+        palavras = [tuple(x) for x in json.loads(trans.read_text(encoding="utf-8"))]
+    print("2/3 achando os picos pelos sinais…" if so_picos else "3/3 achando os picos de reação…", flush=True)
     sinais = juntar_sinais(info, pasta, procs)
     for x in sinais.get("avisos", []):
         print("aviso:", x, flush=True)
@@ -620,20 +659,23 @@ def preparar(a):
         plateia = (min(10, max(0, (ritmo_chat(ini, fim) - 1) * 4)) + min(12, 1.5 * sum(citado(ini, fim)))
                    + 6 * mais_repetido(ini, fim))
         calor.append((alto * 1.0 + n_pal / 25 + grit * 2.5 + plateia, ini))
-    calor.sort(reverse=True)
-    escolhidas = []
-    for nota, ini in calor:
-        if all(abs(ini - e) > 150 for e in escolhidas):
-            escolhidas.append(ini)
-        if len(escolhidas) >= a.trechos:
-            break
+    escolhidas = espalhar_picos(calor, a.picos if so_picos else a.trechos)
+    if so_picos:
+        arq = pasta / "transcricao_picos.json"
+        if not arq.exists():
+            print(f"3/3 transcrevendo só os {len(escolhidas)} picos…", flush=True)
+            p = transcrever_picos(audio, [janela_do_pico(i, dur) for i in escolhidas], pasta,
+                                  a.idioma or cfg()["idioma"])
+            arq.write_text(json.dumps({"inicios": escolhidas, "palavras": p}, ensure_ascii=False), encoding="utf-8")
+        salvo = json.loads(arq.read_text(encoding="utf-8"))
+        escolhidas, fr = salvo["inicios"], frases([tuple(x) for x in salvo["palavras"]])
     linhas = [f"# {info.get('title')} | {info.get('channel') or info.get('uploader')} | {a.link}",
               "# [ALTO +XdB] = bem mais alto que o normal da live (grito, susto, surto)",
               "# [CHAT xN] = o chat ficou N vezes mais rápido logo depois dessa fala (a plateia reagiu)",
               "# [CITADO Nx] = esse minuto foi citado N vezes nos comentários do vídeo",
               *[f"# aviso: {x}" for x in sinais.get("avisos", [])], ""]
     for k, ini in enumerate(sorted(escolhidas), 1):
-        s, e = max(0, ini - 45), ini + 105
+        s, e = janela_do_pico(ini, dur)
         extra = f" chat x{ritmo_chat(ini, ini + 60):.1f}" if chat else ""
         extra += f" | citado {len(citado(s, e))}x" if citados else ""
         extra += f" | mais repetido {mais_repetido(s, e):.0%}" if repet else ""
@@ -647,7 +689,7 @@ def preparar(a):
     (pasta / "candidatos.txt").write_text("\n".join(linhas), encoding="utf-8")
     # transcrição completa em blocos de 10 min, para quem quiser ler a live inteira
     (pasta / "blocos").mkdir(exist_ok=True)
-    for b in range(0, max(1, dur), 600):
+    for b in range(0, 0 if so_picos else max(1, dur), 600):
         txt = [f"[{hms(f[0])}]{' [ALTO +%ddB]' % marca(f[0], f[1]) if marca(f[0], f[1]) >= 8 else ''}"
                f"{etiquetas(f[0], f[1])} {f[2]}"
                for f in fr if b <= f[0] < b + 600]
@@ -1281,6 +1323,11 @@ def baixar_trecho(url, s, e, destino):
            "-crf", "18", "-c:a", "aac", destino])
 
 
+def nome_trecho(ini, fim):
+    """Pelo tempo na live, não pela posição na lista: outro momento da mesma live não pode reaproveitar este vídeo."""
+    return f"trecho_{ini:.1f}-{fim:.1f}.mp4"
+
+
 def frase(t):
     t = t.strip()
     if t.isupper():
@@ -1303,6 +1350,22 @@ def texto_post(m, credito, arquivos=None, obrigatoria="#coringa"):
             f"LEGENDA (TikTok / Reels):\n{m.get('post') or frase(m['titulo'])}\n\n"
             f"PERGUNTA PRA FIXAR NOS COMENTÁRIOS:\n{m.get('pergunta') or 'O que você achou? Comenta aí 👇'}\n\n"
             f"HASHTAGS:\n{tags}\n\n{credito}\n🔔 Segue o @vnzcortes7 pra mais cortes\n")
+
+
+def escrever_textos(pasta, base, m, info, dur, arquivos):
+    """Ficha (.json) e texto dos posts (.txt) do corte. O .txt fica por último: é ele que diz pro postador que o corte
+    está pronto, e nessa hora a ficha já precisa estar lá dizendo se falta aprovar."""
+    url = info.get("url") or ""
+    fonte = f"{url}{'&' if '?' in url else '?'}t={int(seg(m['inicio']))}s"
+    auto = m.get("auto") or {}              # só o modo automático (clipper/) preenche
+    ficha = {"id": auto.get("id"), "origem": auto.get("origem", "manual"), "aprovacao": auto.get("aprovacao", "aprovado"),
+             "fonte": fonte, "video": info.get("titulo"), "canal": info.get("canal"), "inicio": m["inicio"],
+             "fim": m["fim"], "duracao_s": round(dur), "nota": m.get("nota"), "tipo": m.get("tipo", ""),
+             "porque": m.get("porque", ""), "titulo": m["titulo"], "legenda": m.get("post") or frase(m["titulo"]),
+             "hashtags": m.get("hashtags", ""), "criado_em": dt.datetime.now().isoformat(timespec="seconds")}
+    (pasta / f"{base}.json").write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")
+    credito = f"🎥 Créditos: {info.get('canal')} — {fonte}"
+    (pasta / f"{base}.txt").write_text(texto_post(m, credito, arquivos), encoding="utf-8")
 
 
 # ---- camada original: comentários do canal e congela, na linha do tempo do vídeo editado
@@ -1424,7 +1487,7 @@ def fazer(a):
         fim_dl = max(e, ge if ge is not None else e) + 2.0
         ini_dl = max(0, ini_dl)
         print(f"\n[{i}/{len(escolhidos)}] {m['titulo']}")
-        bruto = pasta / f"trecho_{i:02d}.mp4"
+        bruto = pasta / nome_trecho(ini_dl, fim_dl)
         if not bruto.exists() or duracao(bruto) < 1:
             try:
                 baixar_trecho(info["url"], ini_dl, fim_dl, str(bruto))
@@ -1486,9 +1549,8 @@ def fazer(a):
                   f"{len(coments)} comentário(s){', congela' if jc else ''})…", flush=True)
             montar(bruto.name, segmentos, ass.name, saida_dia / nome_mp4, layout, pasta, flash, tweet, foco)
             print(f"   ✓ {saida_dia / nome_mp4}")
-        credito = f"🎥 Créditos: {info.get('canal')} — {info.get('url')}{'&' if '?' in info.get('url', '') else '?'}t={int(s)}s"
         arquivos = {"tiktok_shorts": versoes[0][1], "instagram": versoes[1][1] if versao_ig else versoes[0][1]}
-        (saida_dia / f"{base}.txt").write_text(texto_post(m, credito, arquivos), encoding="utf-8")
+        escrever_textos(saida_dia, base, m, info, dur, arquivos)
         registrar({"data": dt.date.today().isoformat(), "arquivo": versoes[0][1], "modo": "reacao",
                    "titulo": m["titulo"], "fonte": info.get("url"), "inicio": m["inicio"], "fim": m["fim"],
                    "duracao_s": round(dur), "tipo": m.get("tipo", ""), "nota": m.get("nota", ""),
@@ -1719,6 +1781,8 @@ def main():
     p.add_argument("link")
     p.add_argument("--idioma")
     p.add_argument("--trechos", type=int, default=12)
+    p.add_argument("--picos", type=int, help="em live longa, transcreve só os N picos (volume, chat, comentários, "
+                                             "mais repetidos) em vez da live inteira")
     p.set_defaults(f=preparar)
     p = sub.add_parser("escolher")
     p.add_argument("nome")

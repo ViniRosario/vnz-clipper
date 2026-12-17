@@ -7,8 +7,9 @@ Meta: 3 cortes por dia das lives e vídeos do Coringa (LOUD Coringa).
 .claude/skills/vnz-cortes/   skill do Claude Code que faz os cortes (baixa, transcreve, monta o vertical)
 app/                         interface pra pedir cortes e aprovar/postar (FastAPI + front)
 postador/                    agenda os cortes no TikTok, Instagram e YouTube pelo Buffer
+clipper/                     modo automático: acha, escolhe, monta e agenda os cortes do dia sozinho
 docs/                        política de privacidade (GitHub Pages)
-scripts/                     utilitários (ligar a skill, etc.)
+scripts/                     utilitários (ligar a skill, agendar o modo automático)
 ```
 
 Fluxo: **pedir no app → skill gera `.mp4` + `.txt` em `PASTA_CORTES\AAAA-MM-DD\` → aprovar no app → postador publica.**
@@ -42,6 +43,53 @@ Fluxo: **pedir no app → skill gera `.mp4` + `.txt` em `PASTA_CORTES\AAAA-MM-DD
    cd app\backend; python -m venv .venv; .venv\Scripts\pip install -r requirements.txt
    .venv\Scripts\uvicorn main:app --reload
    ```
+
+## Modo automático
+
+BUSCAR → ESCOLHER → EDITAR → você aprova no app → POSTAR. Pra ligar:
+
+1. No app, aba **Automático**: troque pra **Automático** (a aprovação já vem ligada).
+2. Na raiz do repo, agende a rodada no Windows (uma vez só):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1                # todo dia às 09:00
+   powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1 -Hora 07:30    # outro horário
+   powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1 -Remover       # para de rodar sozinho
+   ```
+3. Todo dia, aprove ou descarte os cortes na mesma aba. O aprovado vai pro próximo horário livre no Buffer.
+
+A rodada leva de 10 a 30 min e precisa do PC ligado e com você logado; se estava desligado na hora, ela roda quando
+ligar. Depois de agendado no Buffer, o post sai mesmo com o PC desligado. Voltar pra **Manual** faz a rodada parar.
+
+Pelo terminal, na raiz do repo:
+
+```powershell
+python -m clipper.auto                 # faz tudo (só posta no modo Automático, e só os aprovados)
+python -m clipper.auto --simular       # faz tudo, mas em POSTAR só mostra os horários
+python -m clipper.auto --ate buscar    # só atualiza a lista de vídeos e mostra os melhores (~2 min)
+python -m clipper.auto --ate escolher  # para antes de montar (--ate editar: antes de postar)
+```
+
+O modo manual (app e skill) continua igual, e o automático nunca posta um corte que você montou à mão.
+
+- Os cortes saem na mesma pasta do modo manual, com uma ficha `NN - TITULO.json` (fonte, trecho, nota, legenda,
+  aprovação).
+- **Aprovação ligada por padrão**: o corte nasce `pendente` e fica fora da postagem automática e do "Agendar os que
+  faltam do dia" até você aprovar na aba **Automático** do app.
+- Corte descartado nunca volta, e a próxima rodada traz outro no lugar.
+- Se um corte não sair, os outros seguem; ele é tentado de novo na próxima rodada, até 3 vezes.
+- Se uma rede falhar, as outras seguem; só ela é tentada de novo na próxima rodada.
+
+- **Novos**: lives e vídeos do Coringa dos últimos 7 dias. **Acervo**: o canal inteiro e os clipes mais vistos da
+  Twitch, do melhor pro pior por views, likes, comentários e "momentos mais repetidos".
+- Em live longa só os 12 picos são transcritos (volume, chat, comentários e momentos mais repetidos).
+- Nunca repete trecho: tudo fica em `~\vnz-cortes\clipper.db`, junto com os cortes manuais do `historico.csv`.
+- Momento bom que sobra fica na reserva e entra nos próximos dias.
+- Tudo se ajusta num arquivo só, o `config.yaml` (canais, cortes por dia, horários de postagem, redes, aprovação): o
+  app cria na primeira mudança, ou `copy config.example.yaml config.yaml`.
+- O que aconteceu em cada rodada: `~\vnz-cortes\logs\auto-AAAA-MM-DD.log`.
+- Lives com restrição de idade são puladas (o YouTube só libera com login).
+
+Testes: `app\backend\.venv\Scripts\python -m unittest discover -s tests -t .`
 
 ## Política de privacidade
 

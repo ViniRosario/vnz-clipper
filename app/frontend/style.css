@@ -115,6 +115,19 @@ h3.sub { margin: 16px 0 8px; }
 .fila-item b { font-size: 13px; }
 .aviso-auto { color: #ff7b7b; }
 
+/* ---- modo automático */
+.conta { background: var(--amarelo); color: #111; font-weight: 700; font-size: 11px; border-radius: 99px; padding: 1px 7px; margin-left: 4px; }
+.chave { display: inline-flex; background: var(--painel2); border: 1px solid var(--borda); border-radius: 8px; padding: 3px; gap: 3px; }
+.chave button { background: none; border: 0; padding: 6px 14px; border-radius: 6px; color: var(--fraco); }
+.chave button.ativa { background: var(--vinho); color: #fff; font-weight: 600; }
+#aba-automatico .bloco h2 { margin: 0; }
+#aba-automatico .grade-cortes { margin-bottom: 16px; }
+.filas { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.fila-item small { color: var(--fraco); flex-basis: 100%; }
+.corte .porque { color: var(--fraco); font-size: 12px; margin: 0; }
+.corte.pendente { border-color: var(--amarelo); }
+.selo.pendente { background: #3a3400; color: var(--amarelo); }
+
 /* ---- postagens / histórico */
 .post { background: var(--painel); border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px 14px; margin-bottom: 10px; }
 .post .redes { margin-top: 6px; }
@@ -152,5 +165,5 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 @media (max-width: 1100px) {
   #corpo { grid-template-columns: 1fr; }
   aside { border-left: 0; border-top: 1px solid var(--borda); }
-  .grade-cortes { grid-template-columns: 1fr; }
+  .grade-cortes, .filas { grid-template-columns: 1fr; }
 }

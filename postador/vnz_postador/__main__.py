@@ -2,7 +2,7 @@
 
   python -m vnz_postador canais                      confere a chave e mostra os canais conectados no Buffer
   python -m vnz_postador auto [--simular]            agenda a fila (cortes prontos dos últimos dias) nos próximos
-                                                     horários livres, com as regras anti-spam do postagem.json
+                                                     horários livres, com as regras anti-spam do config.yaml
   python -m vnz_postador agendar [--dia AAAA-MM-DD] [--simular]   o mesmo, só com os cortes de um dia
   python -m vnz_postador postar VIDEO.mp4 [--quando "AAAA-MM-DD HH:MM"]   um vídeo só (sem --quando: agora)
   python -m vnz_postador status                      situação dos posts agendados (agendado / publicado / erro)
@@ -14,10 +14,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import acoes, auto, buffer
+from . import RAIZ, acoes, auto, buffer
 from .corte import Corte
-
-RAIZ = Path(__file__).resolve().parents[2]
 
 
 def mostrar(res: dict) -> bool:
@@ -50,7 +48,10 @@ def cmd_agendar(a) -> None:
     if getattr(a, "redes", None):
         regras["redes"] = [r for r in a.redes.split(",") if r in acoes.REDES]
     dia = (date.fromisoformat(a.dia) if a.dia else date.today()) if a.cmd == "agendar" else None
-    plano, sem_vaga = auto.planejar(regras=regras, dia=dia)
+    if a.simular:
+        (plano, sem_vaga), erros = auto.planejar(regras=regras, dia=dia), []
+    else:
+        plano, sem_vaga, erros = auto.agendar(regras=regras, dia=dia)
     if not plano and not sem_vaga:
         print("Nada pendente" + (f" em {acoes.pasta_cortes() / dia.isoformat()}." if dia else " na fila."))
         return
@@ -61,8 +62,6 @@ def cmd_agendar(a) -> None:
             c = Corte.do_arquivo(item["video"])
             print(f"{item['video'].name}: " + ", ".join(f"{r} {t:%d/%m %H:%M}" for r, t in item["quando"].items()))
             print(f"   YouTube: {c.titulo}\n   TikTok/Reels: {c.legenda}")
-        return
-    erros = auto.executar(plano)
     sys.exit(1 if erros else 0)
 
 
@@ -89,8 +88,8 @@ def main() -> None:
     s.set_defaults(f=cmd_postar)
     s = sub.add_parser("agendar")
     s.add_argument("--dia", help="AAAA-MM-DD (padrão: hoje)")
-    s.add_argument("--horarios", help="ex.: 12:00,18:00,21:00 (padrão: o do postagem.json / .env)")
-    s.add_argument("--redes", help="ex.: tiktok,youtube (padrão: as do postagem.json)")
+    s.add_argument("--horarios", help="ex.: 12:00,18:00,21:00 (padrão: o do config.yaml)")
+    s.add_argument("--redes", help="ex.: tiktok,youtube (padrão: as do config.yaml)")
     s.add_argument("--simular", action="store_true", help="só mostra o que seria agendado, sem postar")
     s.set_defaults(f=cmd_agendar)
     s = sub.add_parser("auto")

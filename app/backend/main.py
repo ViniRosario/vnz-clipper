@@ -15,23 +15,28 @@ import threading
 import time
 from datetime import date, datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Literal
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 RAIZ = Path(__file__).resolve().parents[2]
 load_dotenv(RAIZ / ".env")
-sys.path.insert(0, str(RAIZ / "postador"))
+sys.path[:0] = [str(RAIZ), str(RAIZ / "postador")]
 
 from vnz_postador import acoes, auto, buffer  # noqa: E402
 from vnz_postador.corte import Corte  # noqa: E402
 
 import escolha_ia  # noqa: E402
-from tarefas import TAREFAS, VNZ_CMD, ErroSkill, Tarefa, enfileirar, rodar_skill  # noqa: E402
+from clipper import auto as modo_auto, config  # noqa: E402
+from clipper.banco import Banco  # noqa: E402
+from tarefas import TAREFAS, VNZ_CMD, ErroSkill, Tarefa, enfileirar, rodar_comando, rodar_skill  # noqa: E402
 
 TRABALHO = Path.home() / "vnz-cortes" / "trabalho"
 FRONT = RAIZ / "app" / "frontend"
@@ -39,6 +44,21 @@ CAMPOS_HIST = ["views_tiktok", "views_shorts", "views_reels", "retencao_%", "ig_
                "tt_pct_completo", "tt_origem_paravoce", "yt_visualizado_vs_deslizado", "yt_views_engajadas", "obs"]
 
 app = FastAPI(title="VNZ Clipper")
+
+
+@app.middleware("http")
+async def so_deste_app(req: Request, seguir):
+    """Um site aberto no navegador consegue mandar pedidos pra 127.0.0.1: sem isto, poderia aprovar ou postar corte."""
+    host = req.headers.get("host", "")
+    origem = req.headers.get("origin")
+    if urlsplit(f"//{host}").hostname not in ("127.0.0.1", "localhost") or (origem and urlsplit(origem).netloc != host):
+        return JSONResponse({"detail": "pedido de fora do app"}, status_code=403)
+    return await seguir(req)
+
+
+@app.exception_handler(config.ErroConfig)
+async def config_quebrada(_req: Request, e: config.ErroConfig):
+    return JSONResponse({"detail": str(e)}, status_code=400)
 
 
 def pasta() -> Path:
@@ -58,11 +78,12 @@ def arquivo_corte(dia: str, arquivo: str) -> Path:
 # =============================================================== estado geral
 @app.get("/api/estado")
 def estado():
-    regras = auto.ler_regras()
+    cfg, _ = _config()
     return {"pasta": str(pasta()), "hoje": date.today().isoformat(), "skill": VNZ_CMD.exists(),
             "claude": escolha_ia.achar_claude() is not None,
             "buffer": bool(os.getenv("BUFFER_ACCESS_TOKEN", "").strip()),
-            "horarios": regras["horarios"], "auto": regras["automatico"]}
+            "horarios": cfg["horarios_postagem"], "auto": cfg["postagem_automatica"], "modo": cfg["modo"],
+            "pendentes": len(_pendentes(acoes.ler_registro()))}
 
 
 # =============================================================== novo corte
@@ -193,6 +214,23 @@ def dias():
                   reverse=True)
 
 
+def _corte(mp4: Path, reg: dict) -> dict:
+    c = Corte.do_arquivo(mp4)
+    return {"dia": mp4.parent.name, "arquivo": mp4.name, "titulo": c.titulo, "legenda": c.legenda,
+            "pergunta": c.pergunta, "hashtags": " ".join(c.hashtags), "rodape": c.rodape,
+            "mb": round(mp4.stat().st_size / 1e6, 1), "postado": reg.get(acoes.chave(mp4), {}),
+            "arquivo_ig": c.video_ig.name if c.video_ig else "", "ficha": c.ficha(), "pendente": c.pendente}
+
+
+def _pendentes(reg: dict) -> list[Path]:
+    """Cortes do modo automático esperando aprovação, do mais novo pro mais antigo."""
+    if not pasta().exists():
+        return []
+    dias_ = sorted((p for p in pasta().glob("????-??-??") if p.is_dir()), reverse=True)
+    return [mp4 for d in dias_ for ficha in sorted(d.glob("*.json"))
+            if (mp4 := ficha.with_suffix(".mp4")).exists() and not reg.get(acoes.chave(mp4)) and Corte(mp4).pendente]
+
+
 @app.get("/api/cortes")
 def cortes(dia: str):
     d = pasta() / dia
@@ -203,11 +241,7 @@ def cortes(dia: str):
     for mp4 in sorted(d.glob("*.mp4")):
         if mp4.stem.endswith("_ig"):     # versão do Instagram: vai junto com o corte principal
             continue
-        c = Corte.do_arquivo(mp4)
-        out.append({"dia": dia, "arquivo": mp4.name, "titulo": c.titulo, "legenda": c.legenda,
-                    "pergunta": c.pergunta, "hashtags": " ".join(c.hashtags), "rodape": c.rodape,
-                    "mb": round(mp4.stat().st_size / 1e6, 1), "postado": reg.get(acoes.chave(mp4), {}),
-                    "arquivo_ig": c.video_ig.name if c.video_ig else ""})
+        out.append(_corte(mp4, reg))
     return out
 
 
@@ -236,20 +270,42 @@ def salvar_textos(dia: str, arquivo: str, t: Textos):
         f"LEGENDA (TikTok / Reels):\n{t.legenda.strip()}\n\n"
         f"PERGUNTA PRA FIXAR NOS COMENTÁRIOS:\n{t.pergunta.strip()}\n\n"
         f"HASHTAGS:\n{tags}\n\n{c.rodape}\n", encoding="utf-8")
+    c.mudar_ficha(legenda=t.legenda.strip(), hashtags=tags)
     return {"ok": True}
+
+
+@app.post("/api/cortes/{dia}/{arquivo}/aprovar")
+def aprovar(dia: str, arquivo: str):
+    """Libera um corte do modo automático pra ser postado. No modo Automático ele já vai pro próximo horário livre:
+    "quando" diz qual (vazio = ninguém agendou, ou não tem vaga ainda)."""
+    mp4 = arquivo_corte(dia, arquivo)
+    Corte(mp4).mudar_ficha(aprovacao="aprovado")
+    quando, sozinho = None, _quem_vai_sozinho()
+    if sozinho:
+        quando = next((min(i["quando"].values()) for i in auto.planejar(**sozinho)[0] if i["video"] == mp4), None)
+    if quando:
+        _enfileirar_auto("agendar o que foi aprovado", **sozinho)
+    return {"ok": True, "quando": f"{quando:%d/%m %H:%M}" if quando else ""}
 
 
 @app.post("/api/cortes/{dia}/{arquivo}/descartar")
 def descartar(dia: str, arquivo: str):
-    """Não apaga: move .mp4 e .txt pra pasta 'descartados' (dá pra recuperar)."""
+    """Não apaga: move .mp4, .txt e .json pra pasta 'descartados' (dá pra recuperar)."""
     mp4 = arquivo_corte(dia, arquivo)
     if acoes.ler_registro().get(acoes.chave(mp4)):
         raise HTTPException(400, "Esse corte já foi postado/agendado.")
+    id_auto = Corte(mp4).ficha().get("id")
     destino = pasta() / "descartados" / dia
     destino.mkdir(parents=True, exist_ok=True)
-    for arq in (mp4, mp4.with_suffix(".txt"), mp4.with_name(mp4.stem + "_ig.mp4")):
+    for arq in (mp4, mp4.with_suffix(".txt"), mp4.with_suffix(".json"), mp4.with_name(mp4.stem + "_ig.mp4")):
         if arq.exists():
             shutil.move(str(arq), str(destino / arq.name))
+    if id_auto:
+        banco = Banco()
+        try:
+            banco.descartar(id_auto)
+        finally:
+            banco.fechar()
     return {"ok": True}
 
 
@@ -265,6 +321,7 @@ class PedidoPostar(BaseModel):
 def postar(p: PedidoPostar):
     mp4 = arquivo_corte(p.dia, p.arquivo)
     quando = datetime.fromisoformat(p.quando).replace(tzinfo=acoes.BAHIA) if p.quando else None
+    Corte(mp4).mudar_ficha(aprovacao="aprovado")        # mandou postar este: é o mesmo que aprovar
 
     def trabalho(t: Tarefa):
         t.etapa = "enviando pro Buffer"
@@ -300,8 +357,7 @@ def agendar_dia(p: PedidoAgendarDia):
                                  f"já tem {regras['max_por_dia']} post(s) por dia agendados. Tente amanhã.")
 
     def trabalho(t: Tarefa):
-        plano, sem_vaga = auto.planejar(regras=regras, dia=dia)   # de novo: pode ter mudado enquanto esperava
-        erros = auto.executar(plano, log=t.escrever)
+        plano, sem_vaga, erros = auto.agendar(regras=regras, dia=dia, log=t.escrever)
         for v in sem_vaga:
             t.escrever(f"{v.name}: sem horário livre nos próximos dias, fica pra depois")
         if erros:
@@ -312,42 +368,48 @@ def agendar_dia(p: PedidoAgendarDia):
 
 
 # =============================================================== postagem automática
-# Com o app aberto, de 10 em 10 min: corte pronto (e revisado: passou a carência) vai pro próximo horário livre.
+# Com o app aberto, na hora que você aprova e de 10 em 10 min: o corte liberado vai pro próximo horário livre.
 AUTO = {"ultima": None, "resultado": "", "erro": "", "pausado_ate": 0.0, "na_fila": False}
 PAUSA_SE_ERRO = 3600     # o Buffer recusou: espera 1 h antes de tentar de novo (não fica reenviando vídeo)
 
 
-def _rodar_auto(t: Tarefa):
-    try:
-        t.etapa = "agendando no Buffer"
-        plano, sem_vaga = auto.planejar()
-        erros = auto.executar(plano, log=t.escrever)
-        AUTO["ultima"] = datetime.now(acoes.BAHIA).isoformat(timespec="minutes")
-        if erros:
-            AUTO["erro"], AUTO["pausado_ate"] = "; ".join(erros), time.time() + PAUSA_SE_ERRO
-            raise RuntimeError("Falhou: " + "; ".join(erros))
-        AUTO["erro"] = ""
-        AUTO["resultado"] = f"{len(plano)} corte(s) agendado(s)" + (f", {len(sem_vaga)} esperando vaga" if sem_vaga else "")
-        t.etapa = AUTO["resultado"]
-    finally:
-        AUTO["na_fila"] = False
+def _quem_vai_sozinho() -> dict | None:
+    """O que pode ser agendado sem você clicar: tudo (postagem automática ligada), só os cortes do modo automático, ou
+    nada (None)."""
+    cfg, _ = _config()
+    if cfg["postagem_automatica"]:
+        return {"so_do_auto": False}
+    return {"so_do_auto": True} if cfg["modo"] == "automatico" else None
 
 
-def _enfileirar_auto(motivo: str) -> Tarefa | None:
+def _rodar_auto(t: Tarefa, so_do_auto: bool):
+    AUTO["na_fila"] = False     # o que for aprovado daqui pra frente precisa de outra tarefa: esta já fez a lista dela
+    t.etapa = "agendando no Buffer"
+    plano, sem_vaga, erros = auto.agendar(so_do_auto=so_do_auto, log=t.escrever)
+    AUTO["ultima"] = datetime.now(acoes.BAHIA).isoformat(timespec="minutes")
+    if erros:
+        AUTO["erro"], AUTO["pausado_ate"] = "; ".join(erros), time.time() + PAUSA_SE_ERRO
+        raise RuntimeError("Falhou: " + "; ".join(erros))
+    AUTO["erro"] = ""
+    AUTO["resultado"] = f"{len(plano)} corte(s) agendado(s)" + (f", {len(sem_vaga)} esperando vaga" if sem_vaga else "")
+    t.etapa = AUTO["resultado"]
+
+
+def _enfileirar_auto(motivo: str, so_do_auto: bool = False) -> Tarefa | None:
     if AUTO["na_fila"]:
         return None
     AUTO["na_fila"] = True
-    return enfileirar(Tarefa("postar", motivo), _rodar_auto, fila="postagem")
+    return enfileirar(Tarefa("postar", motivo), lambda t: _rodar_auto(t, so_do_auto), fila="postagem")
 
 
 def _piloto():
     time.sleep(60)
     while True:
         try:
-            regras = auto.ler_regras()
-            if regras["automatico"] and time.time() >= AUTO["pausado_ate"] and auto.planejar(regras=regras)[0]:
-                _enfileirar_auto("postagem automática")
-        except Exception as e:  # pasta fora do ar, postagem.json quebrado...: mostra no app e tenta na próxima
+            sozinho = _quem_vai_sozinho()
+            if sozinho and time.time() >= AUTO["pausado_ate"] and auto.planejar(**sozinho)[0]:
+                _enfileirar_auto("postagem automática", **sozinho)
+        except Exception as e:  # pasta fora do ar, postados.json quebrado...: mostra no app e tenta na próxima
             AUTO["erro"] = f"{e.__class__.__name__}: {e}"
         time.sleep(600)
 
@@ -391,6 +453,88 @@ def auto_agora():
     if not t:
         raise HTTPException(409, "Já tem uma postagem automática na fila.")
     return t.resumo()
+
+
+# =============================================================== modo automático (clipper/)
+def _config() -> tuple[dict, str]:
+    """(config, erro). Com o config.yaml quebrado o app segue com o padrão e mostra o motivo."""
+    try:
+        return config.ler(), ""
+    except (config.ErroConfig, OSError) as e:
+        return dict(config.PADRAO), str(e)
+
+
+def _rodada_em_andamento() -> bool:
+    """Pedida aqui no app (mesmo que ainda na fila) ou iniciada por fora, pelo terminal."""
+    return (any(t.tipo == "auto" and t.status in ("na fila", "rodando") for t in TAREFAS.values())
+            or modo_auto.rodando())
+
+
+def _situacao(c: dict, reg: dict) -> str:
+    if c["status"] != "pronto":
+        return "esperando montagem"
+    if reg.get(c["arquivo"]):
+        return "agendado"
+    return "esperando aprovação" if Corte(pasta() / c["arquivo"]).pendente else "aprovado"
+
+
+@app.get("/api/automatico")
+def ver_automatico():
+    cfg, erro = _config()
+    reg = acoes.ler_registro()
+    banco = Banco()
+    try:
+        hoje, reserva = banco.do_dia(date.today().isoformat()), banco.cortes("reserva")
+    finally:
+        banco.fechar()
+
+    def item(c: dict) -> dict:
+        return {"titulo": c["titulo"], "nota": c["nota"], "origem": c["origem"], "video": c["video"]["titulo"],
+                "url": c["video"]["url"], "inicio": c["inicio"], "postado": reg.get(c["arquivo"], {})}
+
+    return {"modo": cfg["modo"], "modo_aprovacao": cfg["modo_aprovacao"], "cortes_por_dia": cfg["cortes_por_dia"],
+            "erro": erro, "rodando": _rodada_em_andamento(), "agendado_as": modo_auto.horario_agendado(),
+            "pendentes": [_corte(mp4, reg) for mp4 in _pendentes(reg)],
+            "hoje": [{**item(c), "situacao": _situacao(c, reg)} for c in hoje],
+            "reserva": [item(c) for c in reserva]}
+
+
+class PedidoModo(BaseModel):
+    modo: Literal["manual", "automatico"] | None = None
+    modo_aprovacao: bool | None = None
+
+
+@app.put("/api/automatico")
+def mudar_automatico(p: PedidoModo):
+    config.mudar(p.model_dump(exclude_none=True))
+    return {"ok": True}
+
+
+@app.post("/api/automatico/rodar")
+def rodar_agora():
+    """A mesma rodada do `python -m clipper.auto`, na fila da edição: não compete com uma montagem manual."""
+    if _rodada_em_andamento():
+        raise HTTPException(409, "Já tem uma rodada em andamento. Acompanhe em Tarefas.")
+
+    etapas = {"BUSCAR": "buscando vídeos", "ESCOLHER": "escolhendo os momentos", "EDITAR": "montando os cortes",
+              "POSTAR": "agendando os aprovados"}
+
+    def trabalho(t: Tarefa):
+        def escrever(linha: str) -> None:
+            t.escrever(linha)
+            if m := re.search(r"== (\w+) ==|(\[\d+/\d+\] .+)", linha):
+                t.etapa = m.group(2) or etapas.get(m.group(1), t.etapa)
+
+        try:
+            rodar_comando(SimpleNamespace(escrever=escrever), [sys.executable, "-m", "clipper.auto"], "modo automático", cwd=RAIZ)
+        except ErroSkill as e:
+            if e.codigo == 1:
+                raise RuntimeError("A rodada não terminou inteira. O motivo está no log; rodar de novo só completa o "
+                                   "que falta.") from None
+            raise
+        t.etapa = "pronto"
+
+    return enfileirar(Tarefa("auto", "rodada do modo automático"), trabalho).resumo()
 
 
 @app.get("/api/postagens")

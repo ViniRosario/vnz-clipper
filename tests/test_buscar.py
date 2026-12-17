@@ -1,0 +1,158 @@
+import json
+import tempfile
+import unittest
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+from clipper import buscar, config
+from clipper.banco import Banco
+
+HOJE = date(2026, 12, 16)
+YT = "https://www.youtube.com/@LOUDCoringa"
+
+
+def quando(texto):
+    return int(datetime.fromisoformat(texto).replace(tzinfo=timezone.utc).timestamp())
+
+
+def linha(id, views=1000, dur=800, data="2026-12-12", titulo="Um vídeo", url=None, **kw):
+    return {"id": id, "title": titulo, "view_count": views, "duration": dur, "timestamp": quando(data),
+            "url": url or f"https://www.youtube.com/watch?v={id}", **kw}
+
+
+class YtdlpFalso:
+    """Responde como o yt-dlp: listas por pedaço da URL e detalhes (ou erro) por id do vídeo. Como no YouTube de
+    verdade, com lang=pt a mensagem de erro vem em português."""
+
+    def __init__(self, listas=None, detalhes=None):
+        self.listas, self.detalhes, self.abertos = listas or {}, detalhes or {}, []
+
+    def __call__(self, args):
+        url = args[-1]
+        if "--flat-playlist" in args:
+            achou = next((v for k, v in self.listas.items() if k in url), [])
+            if isinstance(achou, str):
+                return 1, "", achou
+            return 0, "\n".join(json.dumps(x) for x in achou), ""
+        vid = url.split("v=")[-1]
+        if vid not in self.abertos:
+            self.abertos.append(vid)
+        d = self.detalhes.get(vid, {})
+        if isinstance(d, str) and "youtube:lang=pt" in args:
+            return 1, "", f"ERROR: [youtube] {vid}: Alguma explicação em português."
+        return (1, "", d) if isinstance(d, str) else (0, json.dumps({"id": vid, **d}), "")
+
+
+class TestBuscar(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.b = Banco(Path(tmp.name) / "t.db")
+        self.addCleanup(self.b.fechar)
+        self.log = []
+
+    def atualizar(self, ytdlp, **cfg):
+        c = {**config.PADRAO, "canais": [YT], **cfg}
+        buscar.atualizar(c, self.b, HOJE, self.log.append, ytdlp)
+        return c
+
+    # ---- listar
+    def test_lista_lives_videos_e_clipes_da_twitch(self):
+        clipe = linha("123", 60000, 26, "2020-12-20", url="https://www.twitch.tv/coringa/clip/Abc-1")
+        self.atualizar(YtdlpFalso({"/streams": [linha("live1", dur=36000)], "/videos": [linha("vid1")],
+                                   "/clips": [clipe]}), canais=[YT, "https://www.twitch.tv/coringa"])
+        self.assertEqual({v["id"]: v["tipo"] for v in self.b.videos()},
+                         {"live1": "live", "vid1": "video", "Abc-1": "clipe"})
+
+    def test_ignora_ao_vivo_curto_demais_e_videoclipe(self):
+        self.atualizar(YtdlpFalso({"/streams": [linha("a", live_status="is_live"), linha("b", live_status="is_upcoming")],
+                                   "/videos": [linha("c", dur=140), linha("d", titulo="CAMISA (Videoclipe Oficial)"),
+                                               linha("ok")]}))
+        self.assertEqual([v["id"] for v in self.b.videos()], ["ok"])
+
+    def test_uma_aba_fora_do_ar_nao_derruba_as_outras(self):
+        self.atualizar(YtdlpFalso({"/streams": "ERROR: boom", "/videos": [linha("vid1")]}))
+        self.assertEqual([v["id"] for v in self.b.videos()], ["vid1"])
+        self.assertTrue(any("boom" in x for x in self.log))
+
+    def test_nada_listado_em_lugar_nenhum_e_erro(self):
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            self.atualizar(YtdlpFalso({"/streams": "ERROR: boom", "/videos": "ERROR: boom"}))
+
+    # ---- abrir
+    def test_abre_so_os_mais_vistos_que_ainda_nao_abriu(self):
+        y = YtdlpFalso({"/videos": [linha(f"v{i}", views=i * 1000, data="2022-01-01") for i in range(1, 6)]})
+        self.atualizar(y, acervo_abrir=2)
+        self.assertEqual(y.abertos, ["v5", "v4"])
+        self.atualizar(y, acervo_abrir=2)
+        self.assertEqual(y.abertos, ["v5", "v4", "v3", "v2"])
+
+    def test_detalhes_ficam_guardados(self):
+        y = YtdlpFalso({"/videos": [linha("v1", data="2022-01-01")]},
+                       {"v1": {"title": "Título certo", "like_count": 50, "comment_count": 3, "upload_date": "20220105",
+                               "heatmap": [{"start_time": 0, "end_time": 8, "value": 1}]}})
+        self.atualizar(y)
+        v = self.b.video("v1")
+        self.assertEqual((v["titulo"], v["likes"], v["comentarios"], v["publicado"], len(v["heatmap"])),
+                         ("Título certo", 50, 3, "2022-01-05", 1))
+
+    def test_video_que_pede_login_fica_bloqueado(self):
+        y = YtdlpFalso({"/videos": [linha("v1", data="2022-01-01"), linha("v2", data="2022-01-01")]},
+                       {"v1": "ERROR: [youtube] v1: Sign in to confirm your age. This video may be inappropriate"})
+        self.atualizar(y)
+        self.assertEqual((self.b.video("v1")["status"], self.b.video("v2")["status"]), ("bloqueado", "novo"))
+
+    def test_bloqueio_temporario_do_youtube_para_de_abrir_sem_marcar_ninguem(self):
+        robo = "ERROR: [youtube] v5: Sign in to confirm you're not a bot"
+        y = YtdlpFalso({"/videos": [linha(f"v{i}", views=i, data="2022-01-01") for i in range(1, 6)]}, {"v5": robo})
+        self.atualizar(y)
+        self.assertEqual(y.abertos, ["v5"])
+        self.assertEqual(len(self.b.videos("novo")), 5)
+
+    def test_falha_passageira_nao_bloqueia_o_video(self):
+        for erro in ("ERROR: [youtube] v1: Video unavailable. This content isn't available, try again later.",
+                     "ERROR: [youtube] v1: Requested format is not available."):
+            with self.subTest(erro):
+                self.atualizar(YtdlpFalso({"/videos": [linha("v1", data="2022-01-01")]}, {"v1": erro}))
+                self.assertEqual(self.b.video("v1")["status"], "novo")
+
+    # ---- novos e acervo
+    def test_novos_sao_os_publicados_ha_poucos_dias_mais_recente_primeiro(self):
+        c = self.atualizar(YtdlpFalso({"/videos": [linha("velho", data="2026-11-01"), linha("a", data="2026-12-10"),
+                                                   linha("b", data="2026-12-15")]}))
+        self.assertEqual([v["id"] for v in buscar.novos(self.b, c, HOJE)], ["b", "a"])
+
+    def test_processado_sai_dos_novos_e_do_acervo(self):
+        c = self.atualizar(YtdlpFalso({"/videos": [linha("n", data="2026-12-15"), linha("v", data="2022-01-01")]}))
+        self.b.marcar("n", "processado")
+        self.b.marcar("v", "processado")
+        self.assertEqual(buscar.novos(self.b, c, HOJE) + buscar.acervo(self.b, c, HOJE), [])
+
+    def test_acervo_prefere_mais_visto_e_nao_traz_novo(self):
+        c = self.atualizar(YtdlpFalso({"/videos": [linha("pouco", 10, data="2022-01-01"),
+                                                   linha("muito", 9000, data="2022-01-01"),
+                                                   linha("novo", 99999, data="2026-12-15")]}))
+        self.assertEqual([v["id"] for v in buscar.acervo(self.b, c, HOJE)], ["muito", "pouco"])
+
+    def test_acervo_compara_cada_tipo_com_o_seu(self):
+        """O clipe mais visto da Twitch (60 mil) disputa com os vídeos de milhões em vez de ficar sempre por último."""
+        videos = [linha(f"v{i}", views=i * 1_000_000, data="2022-01-01") for i in range(1, 9)]
+        clipes = [linha(f"{i}", views=i * 10_000, dur=20, data="2021-01-01",
+                        url=f"https://www.twitch.tv/coringa/clip/c{i}") for i in range(1, 7)]
+        c = self.atualizar(YtdlpFalso({"/videos": videos, "/clips": clipes}),
+                           canais=[YT, "https://www.twitch.tv/coringa"])
+        ordem = [v["id"] for v in buscar.acervo(self.b, c, HOJE)]
+        self.assertLess(ordem.index("c6"), ordem.index("v5"))
+
+    def test_tema_sobe_no_acervo(self):
+        y = YtdlpFalso({"/videos": [linha("a", 1100, data="2022-01-01"), linha("b", 1000, data="2022-01-01"),
+                                    linha("c", 900, data="2022-01-01"), linha("g", 800, data="2022-01-01",
+                                                                             titulo="GTA VI: DIA 1"),
+                                    linha("d", 10, data="2022-01-01")]})
+        c = self.atualizar(y)
+        self.assertEqual(buscar.acervo(self.b, c, HOJE)[0]["id"], "a")
+        self.assertEqual(buscar.acervo(self.b, {**c, "tema": "gta 6, gta vi"}, HOJE)[0]["id"], "g")
+
+
+if __name__ == "__main__":
+    unittest.main()

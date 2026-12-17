@@ -24,7 +24,7 @@ _ids = itertools.count(1)
 
 @dataclass
 class Tarefa:
-    tipo: str                       # "novo", "fazer", "postar"
+    tipo: str                       # "novo", "fazer", "postar", "auto"
     titulo: str
     id: int = field(default_factory=lambda: next(_ids))
     status: str = "na fila"         # na fila | rodando | aguardando | ok | erro
@@ -99,9 +99,13 @@ def rodar_skill(tarefa: Tarefa, *args: str) -> str:
     """Roda vnz.cmd ARGS mostrando a saída no log da tarefa. Devolve a saída inteira; ErroSkill se falhar."""
     if not VNZ_CMD.exists():
         raise RuntimeError(f"Skill não instalada ({VNZ_CMD} não existe). Rode o instalar.ps1 da skill.")
+    return rodar_comando(tarefa, ["cmd", "/c", str(VNZ_CMD), *args], f"vnz {args[0]}")
+
+
+def rodar_comando(tarefa: Tarefa, cmd: list[str], nome: str, cwd: Path | None = None) -> str:
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
-    p = subprocess.Popen(["cmd", "/c", str(VNZ_CMD), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     tudo, buf = [], b""
     while True:
         pedaco = p.stdout.read1(4096)   # o que já chegou (read(256) segurava as últimas linhas do log)
@@ -121,5 +125,5 @@ def rodar_skill(tarefa: Tarefa, *args: str) -> str:
     codigo = p.wait()
     if codigo != 0:
         ultimas = [x for x in tudo if x.strip()][-3:]
-        raise ErroSkill(" / ".join(ultimas) or f"vnz {args[0]} falhou", "\n".join(tudo), codigo)
+        raise ErroSkill(" / ".join(ultimas) or f"{nome} falhou", "\n".join(tudo), codigo)
     return "\n".join(tudo)

@@ -32,6 +32,7 @@ class TestApp(unittest.TestCase):
                   mock.patch.object(main.modo_auto, "CASA", Path(tmp.name)),       # a trava da rodada
                   mock.patch.object(main.modo_auto, "horario_agendado", lambda: "09:00"),
                   mock.patch.object(main.acoes, "TRAVA", Path(tmp.name) / "postagem.lock"),
+                  mock.patch.object(main.acoes, "LOGS", Path(tmp.name) / "logs"),
                   mock.patch.dict(main.AUTO)):
             p.start()
             self.addCleanup(p.stop)

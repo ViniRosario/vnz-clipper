@@ -40,6 +40,7 @@ class Postagem(unittest.TestCase):
         for p in (mock.patch.dict(os.environ, {"PASTA_CORTES": str(self.pasta), "BUFFER_ACCESS_TOKEN": ""}),
                   mock.patch.object(config, "ARQUIVO", Path(tmp.name) / "config.yaml"),
                   mock.patch.object(acoes, "TRAVA", Path(tmp.name) / "postagem.lock"),
+                  mock.patch.object(acoes, "LOGS", Path(tmp.name) / "logs"),
                   mock.patch.dict(acoes.REDES, {r: rede(r) for r in config.REDES}, clear=True)):
             p.start()
             self.addCleanup(p.stop)
@@ -143,6 +144,49 @@ class TestAgendar(Postagem):
         [t.join() for t in ts]
         self.assertEqual({k: len(v) for k, v in acoes.ler_registro().items()},
                          {acoes.chave(um): 3, acoes.chave(dois): 3})
+
+
+class TestLogDePostagem(Postagem):
+    def test_cada_envio_fica_no_log_com_o_motivo_do_erro(self):
+        mp4 = self.corte(1)
+        self.quebradas = {"tiktok"}
+        acoes.postar_em_todas(mp4, None, list(config.REDES))
+        log = next(acoes.LOGS.glob("postagem-*.log")).read_text(encoding="utf-8")
+        self.assertRegex(log, r"\d\d:\d\d:\d\d .*01 - A\.mp4 tiktok: ERRO: canal desconectado")
+        self.assertIn("01 - A.mp4 youtube: ok", log)
+
+
+class TestStatus(Postagem):
+    """O TikTok troca o número do post quando publica: o status acha o novo pelo canal e pelo horário."""
+
+    def registrar(self, quando="2026-12-17T18:05-03:00"):
+        acoes.salvar_registro({"2026-12-17/02 - B.mp4": {"tiktok": {"id": "velho", "quando": quando},
+                                                         "youtube": {"id": "yt", "quando": quando}}})
+
+    def status(self, posts_tiktok):
+        def ver_post(pid):
+            if pid == "velho":
+                raise acoes.buffer.ErroBuffer("Buffer: Post not found")
+            return {"status": "sent", "externalLink": f"https://link/{pid}"}
+
+        with mock.patch.object(acoes.buffer, "ver_post", ver_post), \
+                mock.patch.object(acoes.buffer, "posts_do_canal", lambda servico: posts_tiktok):
+            return acoes.status()[0]["redes"]
+
+    def test_acha_o_post_novo_do_tiktok_e_guarda_o_numero(self):
+        self.registrar()
+        r = self.status([{"id": "outro", "status": "sent", "dueAt": "2026-12-16T16:09:55.000Z", "externalLink": "x"},
+                         {"id": "novo", "status": "sent", "dueAt": "2026-12-17T21:07:04.000Z",
+                          "externalLink": "https://tiktok/v/1"}])
+        self.assertEqual((r["tiktok"]["status"], r["tiktok"]["link"]), ("sent", "https://tiktok/v/1"))
+        self.assertEqual(acoes.ler_registro()["2026-12-17/02 - B.mp4"]["tiktok"]["id"], "novo")
+        self.assertEqual(r["youtube"]["link"], "https://link/yt")
+
+    def test_sem_post_perto_do_horario_continua_avisando(self):
+        self.registrar()
+        r = self.status([{"id": "longe", "status": "sent", "dueAt": "2026-12-18T21:07:04.000Z", "externalLink": "x"}])
+        self.assertEqual(r["tiktok"]["status"], "?")
+        self.assertEqual(acoes.ler_registro()["2026-12-17/02 - B.mp4"]["tiktok"]["id"], "velho")
 
 
 if __name__ == "__main__":

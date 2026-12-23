@@ -8,7 +8,7 @@ Comandos (use o atalho:  Windows  & "$HOME\\vnz-cortes\\vnz.cmd" COMANDO   |   M
   preparar LINK [--idioma pt]      baixa o áudio, transcreve e marca os trechos mais quentes (candidatos.txt);
                                    --picos 12: em live longa, transcreve só os 12 picos (minutos em vez de horas)
   escolher NOME [--manter 3]       lê momentos.json (escrito pela IA), tira sobreposição e fica com os de nota 85+
-  fazer NOME                       monta os cortes (corte seco, gancho, comentários, congela, legenda, título):
+  fazer NOME                       monta os cortes (corte seco, gancho, legenda, título):
                                    NN - TITULO.mp4 (TikTok/Shorts) e NN - TITULO_ig.mp4 (Instagram, tela cheia)
   narrar ROTEIRO.json [--audio F]  monta um vídeo de curiosidade narrado (voz IA ou sua voz) sobre gameplay
   material LINK|ARQUIVO            guarda um vídeo de gameplay/trailer na pasta de material do modo curiosidade
@@ -46,6 +46,7 @@ YUNET_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/face_detectio
 PACOTES = ["faster-whisper", "opencv-python-headless", "numpy", "yt-dlp[default]", "certifi",
            "static-ffmpeg", "deno", "edge-tts",
            "av<16"]  # av 16+ tirou o metadata_errors que o faster-whisper 1.2 usa (TypeError ao ler o áudio)
+PACOTES_NVIDIA = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12>=9,<10"]   # só em PC com placa NVIDIA (~1 GB)
 CANAIS_PADRAO = ["https://www.youtube.com/@LOUDCoringa", "https://www.twitch.tv/coringa"]   # LOUD Coringa
 PASTA_PADRAO = r"D:\Criada por mim\Work\GTA 6 Curiosidades" if os.name == "nt" else str(CASA / "prontos")
 
@@ -72,6 +73,8 @@ def cfg():
               "velocidade_voz": "+12%", "marca": "@vnzcortes7", "estilo": "tweet", "nome_canal": "VnZ Cortes",
               "idioma": "pt", "canais": CANAIS_PADRAO, "hashtags_padrao": "#coringa #loudcoringa #cortes",
               "versao_ig": True, "desfocar_overlay": True,
+              "comentarios_tela": False, "congela": False,   # o Vini pediu pra tirar os dois em 22/12/2026
+              "modelo_legenda": "large-v3-turbo",   # só a legenda dos cortes; a live inteira usa o modelo_whisper
               "vocabulario": "Coringa, LOUD, LOUD Coringa, Victor, chat, live, Twitch, GTA, Free Fire"}
     if CONFIG.exists():
         padrao.update(json.loads(CONFIG.read_text(encoding="utf-8")))
@@ -250,6 +253,13 @@ def instalar(_a):
     rodar([VENV_PY, "-m", "pip", "install", "-q", "--upgrade", "pip"])
     rodar([VENV_PY, "-m", "pip", "install", "-q", "--upgrade", *PACOTES])
     print("  ✓ pacotes")
+    if tem("nvidia-smi"):
+        print("  … placa NVIDIA encontrada: instalando as bibliotecas dela (~1 GB na 1ª vez)")
+        if subprocess.run([VENV_PY, "-m", "pip", "install", "-q", "--upgrade", *PACOTES_NVIDIA]).returncode == 0:
+            lembrar_cfg("whisper_dispositivo", "auto")
+            print("  ✓ transcrição pela placa de vídeo")
+        else:
+            print("  ✗ não deu: a transcrição segue pelo processador (mais lenta)")
     r = subprocess.run([VENV_PY, "-c", "import static_ffmpeg,shutil,sys;static_ffmpeg.add_paths(weak=True);"
                         "sys.exit(0 if shutil.which('ffmpeg') else 1)"])
     print("  ✓ ffmpeg" if r.returncode == 0 else "  ✗ ffmpeg não baixou: confira a internet e rode instalar de novo")
@@ -259,6 +269,13 @@ def instalar(_a):
                f"ctx=ssl.create_default_context(cafile=certifi.where());"
                f"open(r'{YUNET}','wb').write(urllib.request.urlopen(r'{YUNET_URL}',context=ctx).read())"])
     print("  ✓ detector de rosto")
+    modelo = cfg()["modelo_legenda"]
+    local = MODELOS / f"faster-whisper-{modelo}"
+    if modelo and not (local / "model.bin").exists():
+        print(f"  … baixando o modelo da legenda ({modelo}, até uns 3 GB; demora na 1ª vez)")
+        ok = subprocess.run([VENV_PY, "-c", "import sys;from faster_whisper import download_model;"
+                             "download_model(sys.argv[1], output_dir=sys.argv[2])", modelo, str(local)]).returncode == 0
+        print("  ✓ modelo da legenda" if ok else "  ✗ modelo da legenda não baixou: rode instalar de novo depois")
     # atalho
     if os.name == "nt":
         (CASA / "vnz.cmd").write_text(f'@echo off\r\n"{VENV_PY}" "{Path(__file__).resolve()}" %*\r\n', encoding="utf-8")
@@ -388,8 +405,37 @@ _WHISPER = {}          # modelo carregado uma vez por execução (fazer com 3 co
 _SEM_CUDA = False      # a placa já falhou nesta execução: não tenta de novo
 
 
-def whisper(audio, idioma=None, modelo=None, inicio=None, fim=None):
-    """Palavras com tempo: [(ini, fim, palavra)]."""
+# frases que o whisper inventa no silêncio do fim (aprendeu com legenda de vídeo): "Obrigada.", "Legendas pela
+# comunidade Amara.org". Só vale quando são a última frase inteira do trecho.
+INVENTADA = re.compile(r"\W*(obrigad[oa]|(muito )?obrigad[oa] por assistir|tchau|legendas? (pela|por|em).*|"
+                       r".*amara\.org.*|inscreva-se.*)\W*", re.I)
+
+
+def achar_cuda():
+    """As DLLs da NVIDIA instaladas pelo pip ficam fora do PATH: sem isso o whisper não acha a placa no Windows."""
+    if os.name != "nt":
+        return
+    for d in Path(sys.prefix, "Lib", "site-packages", "nvidia").glob("*/bin"):
+        if str(d) not in os.environ["PATH"]:
+            os.environ["PATH"] = f"{d}{os.pathsep}{os.environ['PATH']}"
+
+
+def juntar_palavras(ws):
+    """O whisper separa "V-Spec" em "V" + "-Spec" e "30.000" em pedaços. Pedaço sem espaço na frente é continuação da
+    palavra anterior: junta, senão a legenda mostra "V -SPEC"."""
+    out = []
+    for ini, fim, p in ws:
+        if not p.strip():
+            continue
+        if out and not p[0].isspace():
+            out[-1] = (out[-1][0], round(fim, 2), out[-1][2] + p.strip())
+        else:
+            out.append((round(ini, 2), round(fim, 2), p.strip()))
+    return out
+
+
+def whisper(audio, idioma=None, modelo=None, inicio=None, fim=None, nomes=()):
+    """Palavras com tempo: [(ini, fim, palavra)]. nomes: grafias certas que devem aparecer nesse trecho."""
     global _SEM_CUDA
     from faster_whisper import WhisperModel
     modelo = modelo or cfg()["modelo_whisper"]
@@ -400,7 +446,7 @@ def whisper(audio, idioma=None, modelo=None, inicio=None, fim=None):
     if inicio is not None:
         kw["clip_timestamps"] = [inicio, fim]
 
-    prompt = cfg().get("vocabulario") or None
+    prompt = ", ".join(x for x in [cfg().get("vocabulario"), *nomes] if x) or None
     eco = re.sub(r"\W+", " ", (prompt or "").lower()).strip()[:25]
 
     def transcrever(device, tipo):
@@ -409,34 +455,53 @@ def whisper(audio, idioma=None, modelo=None, inicio=None, fim=None):
         m = _WHISPER[(modelo, device)]
         segs, info = m.transcribe(str(audio), language=idioma, word_timestamps=True, vad_filter=True,
                                   condition_on_previous_text=False, initial_prompt=prompt, **kw)
-        palavras, total, ult = [], info.duration or 1, -1
+        palavras, total, ult, ultima = [], info.duration or 1, -1, None
         for s in segs:
             if eco and eco in re.sub(r"\W+", " ", s.text.lower()):
                 continue          # em música/silêncio o modelo às vezes "repete" o vocabulário: não é fala
-            for w in s.words or []:
-                if w.word.strip():
-                    palavras.append((round(w.start, 2), round(w.end, 2), w.word.strip()))
+            novas = juntar_palavras([(w.start, w.end, w.word) for w in s.words or []])
+            palavras += novas
+            ultima = (s.text, len(novas))
             pct = int(s.end / total * 100)
             if pct // 5 != ult // 5:
                 ult = pct
                 print(f"   transcrevendo… {pct}%", flush=True)
+        if ultima and ultima[1] and INVENTADA.fullmatch(ultima[0]):
+            del palavras[-ultima[1]:]
         return palavras
 
     # Placa NVIDIA sem as bibliotecas CUDA (cublas/cudnn) só falha no meio da transcrição: aí refaz na CPU.
     # Depois de falhar uma vez, NUNCA tenta a placa de novo: a 2ª tentativa no mesmo processo não dá erro, TRAVA
     # pra sempre (o fazer com 2+ cortes parava no 2º). E o config guarda "whisper_dispositivo": "cpu" pras
-    # próximas vezes (volte pra "auto" se instalar as bibliotecas CUDA).
+    # próximas vezes (o `instalar` põe as bibliotecas e volta pra "auto").
     if _SEM_CUDA or cfg().get("whisper_dispositivo", "auto") == "cpu":
         return transcrever("cpu", "int8")
+    achar_cuda()
     try:
         return transcrever("cuda", "float16")
     except Exception as e:
         _SEM_CUDA = True
         _WHISPER.pop((modelo, "cuda"), None)
-        if "cuda" in str(e).lower() or "dll" in str(e).lower() or "cublas" in str(e).lower():
+        if "out of memory" in str(e).lower():     # jogo aberto ocupando a placa: só desta vez
+            print("   (placa de vídeo sem memória livre: desta vez vai pelo processador)", flush=True)
+        elif "cuda" in str(e).lower() or "dll" in str(e).lower() or "cublas" in str(e).lower():
             print("   (placa de vídeo sem CUDA: transcrevendo pelo processador daqui pra frente)", flush=True)
             lembrar_cfg("whisper_dispositivo", "cpu")
         return transcrever("cpu", "int8")
+
+
+def ouvir_legenda(audio, nomes=()):
+    """Transcrição da legenda que aparece no vídeo: modelo mais preciso. Sem ele (internet caiu na hora de baixar,
+    pouca memória), usa o modelo normal em vez de perder o corte."""
+    c = cfg()
+    try:
+        return whisper(audio, c["idioma"], c.get("modelo_legenda"), nomes=nomes)
+    except Exception as e:
+        if c.get("modelo_legenda") in (None, c["modelo_whisper"]):
+            raise
+        print(f"   (modelo {c['modelo_legenda']} não abriu: {str(e)[:120]}; legenda pelo {c['modelo_whisper']}, "
+              f"confira o texto)", flush=True)
+        return whisper(audio, c["idioma"], nomes=nomes)
 
 
 def frases(palavras, pausa=0.8, max_dur=12):
@@ -1498,14 +1563,14 @@ def fazer(a):
                 continue
         off = ini_dl
         print("   ouvindo o trecho pra legenda exata…", flush=True)
-        palavras = whisper(bruto, cfg()["idioma"])
+        palavras = ouvir_legenda(bruto, m.get("destaques") or [])
         db, passo = db_janelas(bruto)
         segmentos = cortes_secos(palavras, s - off, e - off, db, passo)
         flash = 0
         if gs is not None:
             segmentos = [(gs - off, ge - off)] + segmentos
             flash = 1
-        cong = m.get("congela") or {}
+        cong = (m.get("congela") or {}) if c.get("congela") else {}
         if cong.get("em") is not None:
             dc = min(2.5, max(0.5, float(cong.get("dur") or 1.0)))
             segmentos, ok = inserir_congela(segmentos, flash, tempo_no_bruto(cong["em"], s, off), dc)
@@ -1513,7 +1578,7 @@ def fazer(a):
                 print("   (congela fora do corte, pulei)", flush=True)
         pal_edit, dur = remapear(palavras, segmentos)
         jc = janela_congela(segmentos)
-        coments = tempos_comentarios(m, segmentos, flash, s, e, off, dur)
+        coments = tempos_comentarios(m, segmentos, flash, s, e, off, dur) if c.get("comentarios_tela") else []
         W, H, rosto = achar_camera(bruto)
         tela = analisar_tela(bruto, rosto)
         logos = tela["logos"] if c.get("desfocar_overlay", True) else []
@@ -1608,7 +1673,7 @@ def narrar(a):
         voz = pasta / ("voz" + Path(a.audio).suffix)
         shutil.copy2(a.audio, voz)
         print("ouvindo sua narração…", flush=True)
-        palavras = whisper(voz, c["idioma"])
+        palavras = ouvir_legenda(voz, r.get("destaques") or [])
     else:
         voz = pasta / "voz.mp3"
         print("gerando a narração…", flush=True)

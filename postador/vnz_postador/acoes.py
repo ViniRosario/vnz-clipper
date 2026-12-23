@@ -14,6 +14,8 @@ from .redes import instagram_buffer, tiktok_buffer, youtube_buffer
 REDES = {"tiktok": tiktok_buffer, "instagram": instagram_buffer, "youtube": youtube_buffer}
 BAHIA = timezone(timedelta(hours=-3))   # horário da Bahia (sem horário de verão)
 TRAVA = Path.home() / "vnz-cortes" / "postagem.lock"
+LOGS = Path.home() / "vnz-cortes" / "logs"    # postagem-AAAA-MM.log: o motivo de cada erro, mesmo com o app fechado
+PERTO = timedelta(minutes=45)
 ESPERA = 2 * 60 * 20                    # até 20 min (a trava tenta 2x por segundo): é o tempo de subir vários vídeos
 
 
@@ -36,6 +38,13 @@ def ler_registro() -> dict:
 
 def salvar_registro(reg: dict) -> None:
     _arq_registro().write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def registrar_envio(video: Path, rede: str, resultado: str) -> None:
+    LOGS.mkdir(parents=True, exist_ok=True)
+    agora = datetime.now(BAHIA)
+    with open(LOGS / f"postagem-{agora:%Y-%m}.log", "a", encoding="utf-8", newline="\n") as f:
+        f.write(f"{agora:%d/%m %H:%M:%S} {chave(video)} {rede}: {resultado}\n")
 
 
 def chave(video: Path) -> str:
@@ -71,20 +80,46 @@ def postar_sem_trava(video: Path, quando: datetime | dict | None, redes: list[st
             res[nome] = f"ok ({pid})"
         except Exception as e:  # uma rede falhar não impede as outras
             res[nome] = f"ERRO: {e}"
+        registrar_envio(video, nome, res[nome])
     return res
 
 
 def status(ultimos: int = 15) -> list[dict]:
     """Situação no Buffer de cada post registrado: agendado / enviando / publicado / erro, com o link."""
-    out = []
-    for video, redes in sorted(ler_registro().items())[-ultimos:]:
+    reg, out, mudou, canais = ler_registro(), [], False, {}
+    for video, redes in sorted(reg.items())[-ultimos:]:
         item = {"video": video, "redes": {}}
         for nome, r in redes.items():
             try:
-                p = buffer.ver_post(r["id"])
+                try:
+                    p = buffer.ver_post(r["id"])
+                except buffer.ErroBuffer as e:
+                    if nome not in canais:
+                        canais[nome] = buffer.posts_do_canal(nome)
+                    p = _post_novo(canais[nome], r, reg)
+                    if not p:
+                        raise e
+                    r["id"], mudou = p["id"], True
                 item["redes"][nome] = {"status": p["status"], "quando": r["quando"],
                                        "link": p.get("externalLink") or ""}
             except Exception as e:
                 item["redes"][nome] = {"status": "?", "quando": r["quando"], "link": "", "erro": str(e)}
         out.append(item)
+    if mudou:
+        salvar_registro(reg)
     return out
+
+
+def _post_novo(posts: list[dict], r: dict, reg: dict) -> dict | None:
+    """O TikTok, ao publicar, vira outro post no Buffer (outro id, no minuto do envio). Acha o enviado mais perto do
+    horário agendado que ainda não está no registro."""
+    usados = {x["id"] for redes in reg.values() for x in redes.values()}
+    quando = datetime.fromisoformat(r["quando"])
+    perto = []
+    for p in posts:
+        if p["id"] in usados or not p.get("dueAt"):
+            continue
+        dif = abs(datetime.fromisoformat(p["dueAt"].replace("Z", "+00:00")) - quando)
+        if dif <= PERTO:
+            perto.append((dif, p))
+    return min(perto, key=lambda x: x[0])[1] if perto else None

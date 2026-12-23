@@ -151,6 +151,13 @@ def criar_post(canal: str, texto: str, video: Path, metadata: dict, agendar_para
     raise ErroBuffer("Buffer: o vídeo não terminou de processar a tempo.")
 
 
+def posts_do_canal(servico: str) -> list[dict]:
+    """Os últimos posts de um canal (tiktok/instagram/youtube)."""
+    q = (f"query {{ posts(input: {{organizationId: {_literal(organizacao_id())}, filter: {{channelIds: "
+         f"[{_literal(canal_id(servico))}]}}}}, first: 60) {{ edges {{ node {{ id status dueAt externalLink }} }} }} }}")
+    return [e["node"] for e in gql(q)["posts"]["edges"]]
+
+
 def ver_post(post_id: str) -> dict:
     q = f"query {{ post(input: {{id: {_literal(post_id)}}}) {{ id status dueAt sentAt externalLink channelService }} }}"
     return gql(q)["post"]

@@ -1,9 +1,9 @@
 ---
 name: vnz-cortes
-description: Fábrica de cortes verticais do canal VNZ Cortes (@vnzcortes7 no TikTok, Shorts e Reels) com o streamer Coringa (LOUD Coringa) como foco - lives e vídeos dele, de qualquer assunto - focada em retenção e em sair como conteúdo original (comentário do canal na tela, congela de humor, versão sem borda pro Instagram). Use quando o Vini pedir "faz os cortes de hoje", "corta essa live", "acha lives do Coringa", colar um link de live/vídeo pedindo cortes, pedir títulos, ganchos e legendas pros posts, ou perguntar o que está performando melhor.
+description: Fábrica de cortes verticais do canal VNZ Cortes (@vnzcortes7 no TikTok, Shorts e Reels) com o streamer Coringa (LOUD Coringa) como foco - lives e vídeos dele, de qualquer assunto - focada em retenção e em sair como conteúdo original (gancho, título próprio, corte seco, legenda precisa, versão sem borda pro Instagram). Use quando o Vini pedir "faz os cortes de hoje", "corta essa live", "acha lives do Coringa", colar um link de live/vídeo pedindo cortes, pedir títulos, ganchos e legendas pros posts, ou perguntar o que está performando melhor.
 ---
 
-# VNZ Cortes — cortes do Coringa com retenção e camada original
+# VNZ Cortes — cortes do Coringa com retenção
 
 Canal: **@vnzcortes7** (mesmo @ no TikTok, Instagram e YouTube). **Foco: o Coringa (LOUD Coringa)**, lives e vídeos
 dele sobre qualquer assunto (papo com o chat, histórias, viagens, compras, desafios, reações, jogos). GTA 6 é só um
@@ -16,15 +16,16 @@ Meta: **até 3 vídeos por dia**, prontos pra postar (TikTok Studio, YouTube Stu
 **Qualidade antes de volume:** se no dia não tiver 3 momentos com nota **85 ou mais**, entregue menos e diga por quê.
 Fale com o Vini em português do Brasil, simples e direto. Ele não é programador: nunca peça pra ele editar código.
 
-Você faz a parte criativa (escolher momentos, escrever gancho, título, comentários do canal, congela e legenda).
+Você faz a parte criativa (escolher momentos, escrever gancho, título e legenda do post).
 Os scripts fazem o resto (baixar, transcrever, ler o chat, cortar silêncio, montar o vertical, legenda animada,
 desfocar logo de terceiros, normalizar áudio, salvar e registrar).
 
-### Por que a camada original importa
-TikTok, Instagram e YouTube tiram das recomendações o vídeo reaproveitado sem contribuição original. Legenda e zoom
-sozinhos não contam. O que conta é **texto único, comentário, humor e edição criativa**. O Vini não grava voz, então a
-camada original é toda automática e sai do que você escreve: `comentarios` (opinião do canal na tela) e `congela`
-(pausa cômica). **Todo corte precisa de comentários de verdade**, nada de "olha isso" genérico.
+### O vídeo não para e não tem comentário por cima
+O Vini pediu (22/12/2026) pra tirar as pausas no meio do vídeo (`congela`) e as caixas de comentário do canal
+(`comentarios`). **Não escreva esses dois campos.** O script ignora os dois, mesmo em `momentos.json` antigo; só
+voltam se o Vini pedir (`"comentarios_tela": true` e `"congela": true` no config).
+TikTok, Instagram e YouTube podem recomendar menos o vídeo reaproveitado sem contribuição original. Sem os
+comentários, essa parte depende do título, do gancho, do corte e do texto do post: capriche neles.
 Além disso: o Instagram derruba o alcance de Reels com borda (o estilo tweet é borda, por isso sai um `_ig.mp4` em
 tela cheia) e o TikTok tira do Para Você vídeo com logo/marca d'água de outra pessoa (o script desfoca os overlays).
 
@@ -56,7 +57,7 @@ Quando aparecer **TUDO PRONTO**, diga onde os vídeos vão ser salvos.
 
 ## 1. "Faz os cortes de hoje" (rotina diária)
 1. `status` → quantos dos 3 de hoje já existem. Rode `relatorio` e leia o `historico.csv` (últimos 30 dias) pra
-   **não repetir tema nem trecho** e repetir o tipo de momento, gancho e comentário que mais performou.
+   **não repetir tema nem trecho** e repetir o tipo de momento e gancho que mais performou.
 2. Complete o que falta pra 3 com cortes (seção 2). Prefira tirar os cortes de 1–2 lives/vídeos fortes e recentes
    do Coringa (muita view, chat agitado). Só use a seção 3 se o Vini pedir.
 3. Só entra momento com **nota 85+**. Se não tiver 3, entregue 1 ou 2 e diga que o resto do material estava morno.
@@ -76,8 +77,7 @@ Quando aparecer **TUDO PRONTO**, diga onde os vídeos vão ser salvos.
    mostra o ritmo do chat e quanto o trecho é "mais repetido" no YouTube. **Peso alto pra `[CHAT x3]`+ e `[CITADO]`.**
    Live longa (3 h+) com pressa: `preparar LINK --picos 12` transcreve só os 12 picos (minutos em vez de horas). Nesse
    modo não existe `blocos/`: se o Vini quiser a live inteira, rode sem `--picos`.
-3. Escreva `momentos.json` na mesma pasta com uns 2 momentos a mais do que o pedido (formato abaixo), **com
-   `comentarios` em todos** e `congela` onde tiver um pico engraçado.
+3. Escreva `momentos.json` na mesma pasta com uns 2 momentos a mais do que o pedido (formato abaixo).
 4. `escolher NOME --manter N` (fica só com nota 85+; `--nota-min 75` baixa o corte se o Vini pedir) → `fazer NOME`
    (segundo plano) até **CORTES PRONTOS**. Se o `escolher` disser **NADA PRA FAZER**, ofereça outra live.
 
@@ -111,21 +111,6 @@ Use `tipo` sempre com um destes nomes (o `relatorio` agrupa por ele): `história
   (câmera em cima, jogo embaixo, @ no topo do jogo, barra amarela de progresso). `fazer NOME --estilo classico` faz só
   a versão em tela cheia (e ela vai pras 3 redes). O `narrar` (curiosidades) continua tela cheia.
 
-### Camada original: comentários do canal e congela (obrigatório pensar em todo corte)
-- `comentarios`: **2 ou 3** textos curtos (até ~35 letras) com a **opinião do canal**, como um amigo comentando por
-  cima: ironia, aviso do que vem, zoeira com a reação. Cada um aparece ~2 s numa caixa branca estilo meme, levemente
-  torta, na base da câmera (longe da legenda e do título). `em` = o tempo da live, igual ao do `candidatos.txt`
-  (ex.: `"01:12:08"`); o script leva pro tempo do vídeo editado.
-  - Bons: "repara na cara dele 👀", "ele ainda não sabe o que vem", "o chat sabia 💀", "confia, espera 3 segundos",
-    "isso foi caro hein", "ninguém avisou ele".
-  - Ruins: repetir o que ele está falando, "olha isso", "kkkkk", narrar o óbvio, spoiler do final.
-  - Espalhe: um nos primeiros 5 s (depois do gancho), outro antes do pico, um na reação. Não ponha durante o congela.
-  - Pode ter 1 emoji no máximo; se aparecer quadradinho no lugar, tire o emoji.
-- `congela` (opcional, 1 por corte no máximo): `{"em": "01:12:21", "texto": "o rosto de quem perdeu 40 mil",
-  "dur": 1.0}`. No `em` o quadro congela por `dur` segundos (0,5–2,5), com zoom forte na câmera, flash branco e o
-  texto grande amarelo; sem som (nada de música ou efeito sonoro com direitos autorais). Use no pico da reação
-  (a cara de choque, o silêncio antes do grito), não em todo corte: só quando o congelamento for a piada.
-
 ### Títulos (texto no vídeo) e post
 - `titulo`: até ~45 letras, cria curiosidade sem entregar o final. No estilo tweet ele aparece como frase normal
   (a 1ª letra maiúscula). Fórmulas que funcionam: "Coringa não acreditou no que o chat pediu",
@@ -152,7 +137,8 @@ Use `tipo` sempre com um destes nomes (o `relatorio` agrupa por ele): `história
 - `hashtags`: `#coringa #loudcoringa #cortes` + **1 ou 2 do assunto** do corte (`#gta6`, `#japao`, `#carros`,
   `#humor`…). Nada de hashtag de trailer nem genérica tipo `#fyp`. Se faltar `#coringa`, o script põe.
 - O `.txt` já fecha com "Segue o @vnzcortes7 pra mais cortes" e o crédito com link e minuto da live.
-- `destaques`: palavras que ficam verdes na legenda (nomes, números, valores).
+- `destaques`: palavras que ficam verdes na legenda (nomes, números, valores). **Escreva com a grafia certa**, mesmo
+  que o `candidatos.txt` traga errado ("Vespec" → "V-Spec"): o script usa essa lista pra acertar os nomes na legenda.
 
 Formato de `momentos.json` (exemplo completo):
 ```json
@@ -165,17 +151,11 @@ Formato de `momentos.json` (exemplo completo):
   "pergunta": "Qual carro você compraria no Japão?",
   "hashtags": "#coringa #loudcoringa #cortes #japao #carros",
   "destaques": ["Japão", "R34"],
-  "comentarios": [
-    {"em": "01:12:06", "texto": "ele tá confiante demais 👀"},
-    {"em": "01:12:15", "texto": "ninguém avisou ele do preço"},
-    {"em": "01:12:27", "texto": "o chat sabia 💀"}
-  ],
-  "congela": {"em": "01:12:22", "texto": "a carteira chorou", "dur": 1.0},
   "porque": "reação forte ao valor; chat x4 logo depois; fecha sozinho sem contexto"
 }]
 ```
-Obrigatórios: `inicio`, `fim`, `nota`, `titulo`. O resto é opcional, mas `comentarios`, `tipo`, `post`, `pergunta`
-e `hashtags` devem vir sempre.
+Obrigatórios: `inicio`, `fim`, `nota`, `titulo`. O resto é opcional, mas `tipo`, `post`, `pergunta` e
+`hashtags` devem vir sempre.
 
 ## 3. Curiosidade narrada (extra, só se o Vini pedir)
 Formato antigo (da época do GTA 6). Precisa de material de gameplay em `~/vnz-cortes/material` (`material LINK` baixa
@@ -206,14 +186,14 @@ Opcional: `"voz"` (padrão `pt-BR-AntonioNeural`; alternativa `pt-BR-FranciscaNe
 
 ## 4. Métricas e `relatorio`
 O `historico.csv` tem uma linha por corte com `tipo`, `nota`, `gancho` (fórmula do título + `flash` se teve
-flash-forward), `comentarios` e `congela`, e colunas pras métricas que o Vini preenche (no app, aba Histórico):
+flash-forward), `comentarios` e `congela` (só nos vídeos antigos), e colunas pras métricas que o Vini preenche (no app, aba Histórico):
 `views_tiktok`, `views_shorts`, `views_reels`, `retencao_%`, `ig_taxa_pulo` (Instagram: taxa de pulo, menor é
 melhor), `ig_compartilhamentos`, `tt_pct_completo` (TikTok: % que viu até o fim), `tt_origem_paravoce` (TikTok: %
 das views vindas do Para Você; se cair, o vídeo foi tratado como repost), `yt_visualizado_vs_deslizado` (Shorts:
 % que ficou em vez de deslizar), `yt_views_engajadas`.
 `relatorio` dá a cada vídeo uma nota 0–100 (posição média em cada métrica preenchida) e mostra quais tipos de
 momento, fórmulas de gancho, quantidade de comentários, congela e duração foram melhor. Precisa de 3+ vídeos com
-métricas. Use o resultado pra escolher os próximos momentos e escrever os próximos títulos e comentários.
+métricas. Use o resultado pra escolher os próximos momentos e escrever os próximos títulos.
 
 ## Problemas comuns
 - "NÃO DÁ PRA BAIXAR" / "AINDA ESTÁ AO VIVO": repita a mensagem e ofereça outra live (`buscar`).
@@ -225,9 +205,11 @@ métricas. Use o resultado pra escolher os próximos momentos e escrever os pró
 - Logo desfocado errado (ou faltou desfocar): o `fazer` mostra as áreas em "logos desfocados"; se estragou o vídeo,
   ponha `"desfocar_overlay": false` no config e rode `fazer` de novo.
 - "aviso: não consegui baixar o chat": segue sem ele; rodar `preparar` de novo tenta outra vez.
-- Legenda errando nomes: acrescente o nome em `"vocabulario"` no `~/vnz-cortes/config.json`; se continuar ruim, troque
-  `"modelo_whisper"` para `"medium"` no mesmo arquivo (mais lento, mais preciso) e rode `fazer` de novo.
-- PC lento: tudo roda no computador; live de 10 h leva bastante na transcrição. É normal.
+- Legenda errando nomes: acrescente o nome em `"vocabulario"` no `~/vnz-cortes/config.json`; a
+  legenda do vídeo usa o `"modelo_legenda"` (`large-v3-turbo`) e a busca de momentos o `"modelo_whisper"` (padrão `small`;
+  com placa NVIDIA use `large-v3-turbo` nos dois, é até mais rápido). Se ainda errar, tente `"modelo_legenda": "large-v3"` (mais lento) e rode `fazer` de novo.
+- Lento: com placa NVIDIA a transcrição roda nela (`"whisper_dispositivo": "auto"` no config). Se aparecer "placa de
+  vídeo sem CUDA", rode `instalar`, que põe as bibliotecas e religa a placa. Sem placa, live de 10 h demora mesmo.
 
 ## Regras do canal
 - **Permissão de cortes do Coringa: ainda não confirmada.** A descrição do canal dele não fala de cortes (só de

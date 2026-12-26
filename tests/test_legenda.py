@@ -64,7 +64,7 @@ class TestSemPausaNemComentario(unittest.TestCase):
                     db_janelas=lambda _: ([], 0.05), cortes_secos=lambda *_: [(1.5, 11.5)],
                     achar_camera=lambda _: (1920, 1080, None),
                     analisar_tela=lambda *_: tela, montar=mock.DEFAULT, escrever_textos=mock.DEFAULT,
-                    registrar=mock.DEFAULT) as m:
+                    registrar=mock.DEFAULT, escolher_capa=lambda *_: 1000) as m:
                 vnz.fazer(SimpleNamespace(nome="x", estilo="classico", so=None))
             self.assertTrue(all(len(sg) == 2 for sg in m["montar"].call_args.args[1]))
             ass = (t / "x" / "legenda_01.ass").read_text(encoding="utf-8")

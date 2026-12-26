@@ -43,6 +43,13 @@ class Corte:
         except (OSError, ValueError):
             return {}
 
+    def capa_ms(self) -> int:
+        """O quadro da capa que a skill escolheu (ficha); corte antigo ou sem ficha: 1 s, como sempre foi."""
+        try:
+            return max(0, int(self.ficha().get("capa_ms", 1000)))
+        except (TypeError, ValueError):
+            return 1000
+
     def mudar_ficha(self, **campos) -> None:
         """Troca campos da ficha. Corte antigo, sem ficha, continua sem."""
         arq = self.video.with_suffix(".json")

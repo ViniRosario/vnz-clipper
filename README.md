@@ -92,6 +92,9 @@ O modo manual (app e skill) continua igual, e o automático nunca posta um corte
 - `tratamento: curto` (memes, clipes): o vídeo vai inteiro, sem corte seco nem gancho, mantendo o timing. Antes confere
   duração (`duracao_min`/`duracao_max`) e resolução (`altura_min`); o que não serve sai da fila. Exemplo em
   `presets\exemplos\memes.yaml`.
+- Seção `estilo` do preset: layout (`tweet`, `classico`, `tela_cheia`, `desfocado` ou `template` com uma imagem sua),
+  logo do tweet, legenda, título na tela, corte seco, volume normalizado, marca d'água (texto ou imagem) e a capa
+  (`auto` escolhe o quadro mais nítido do começo; vai pra ficha como `capa_ms` e o postador manda pro Buffer).
 - O que vale pra todos (modo, horários de postagem, redes) fica no `config.yaml`: o app cria na primeira mudança, ou
   `copy config.example.yaml config.yaml`. Um `config.yaml` de antes dos presets vira `presets\principal.yaml` sozinho
   (o antigo fica em `config.yaml.antes-dos-presets`).

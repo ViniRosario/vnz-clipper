@@ -31,6 +31,9 @@ PADRAO = {
                 "duracao_min": 3, "duracao_max": 90, "altura_min": 360},
     "texto": {"nome_canal": "", "marca": "", "idioma": "pt", "tom": "", "regras": "", "tipos": [],
               "hashtags_base": "", "credito": "🎥 Créditos: {canal} — {link}", "rodape": "", "vocabulario": ""},
+    "estilo": {"layout": "tweet", "template": "", "logo": "", "versao_ig": True, "legenda": True,
+               "titulo_na_tela": True, "cortar_silencio": True, "normalizar_audio": True, "marca_dagua": "",
+               "desfocar_overlay": True, "capa": "auto"},
     "publicacao": {"auto_publish": False},
 }
 SECAO = {folha: secao for secao, d in PADRAO.items() if isinstance(d, dict) for folha in d}
@@ -38,8 +41,12 @@ LIMITES = {"cortes_por_dia": (1, 10), "novos_por_dia": (0, 10), "nota_minima": (
            "dias_novo": (1, 60), "videos_por_rodada": (1, 20), "acervo_abrir": (0, 200), "picos_por_live": (3, 40),
            "duracao_min": (1, 600), "duracao_max": (2, 600), "altura_min": (0, 2160)}
 TRATAMENTOS = ("longo", "curto")
+LAYOUTS = ("tweet", "classico", "tela_cheia", "desfocado", "template")
+IMAGENS = (".png", ".jpg", ".jpeg", ".webp")
+CAMINHOS = ("template", "logo", "marca_dagua")         # podem ser caminho de imagem (relativo à pasta do preset)
 # o que o resto do código lê do preset, com os nomes de sempre (config.ler() devolve tudo junto com o global)
-PLANAS = ["preset", "tratamento", *PADRAO["fontes"], *PADRAO["escolha"], *PADRAO["texto"], "modo_aprovacao"]
+PLANAS = ["preset", "tratamento", *PADRAO["fontes"], *PADRAO["escolha"], *PADRAO["texto"], *PADRAO["estilo"],
+          "modo_aprovacao"]
 CASA = Path.home() / "vnz-cortes"
 
 
@@ -122,11 +129,40 @@ def conferir(texto: str, nome_arquivo: str) -> dict:
             tx[k] = str(v if v is not None else "").strip()
     if not tx["idioma"]:
         tx["idioma"] = PADRAO["texto"]["idioma"]
+    es = p["estilo"]
+    for k, v in es.items():
+        if isinstance(PADRAO["estilo"][k], bool):
+            if not isinstance(v, bool):
+                raise config.ErroConfig(f"{nome_arquivo}: {k} precisa ser on ou off (está {v!r})")
+        elif k != "capa":
+            es[k] = str(v if v is not None else "").strip()
+    if es["layout"] not in LAYOUTS:
+        raise config.ErroConfig(f"{nome_arquivo}: layout precisa ser um destes: {', '.join(LAYOUTS)} "
+                                f"(está {es['layout']!r})")
+    if es["layout"] == "template" and not es["template"]:
+        raise config.ErroConfig(f"{nome_arquivo}: o layout template precisa da imagem de fundo em template")
+    for k in ("template", "logo"):
+        if es[k] and not es[k].lower().endswith(IMAGENS):
+            raise config.ErroConfig(f"{nome_arquivo}: {k} precisa ser uma imagem ({', '.join(IMAGENS)})")
+    capa = es["capa"]
+    if isinstance(capa, bool) or not (capa in ("auto", "inicio") or isinstance(capa, (int, float)) and capa >= 0):
+        raise config.ErroConfig(f"{nome_arquivo}: capa precisa ser auto, inicio ou o segundo do vídeo (ex.: 2.5)")
     return p
 
 
+def eh_imagem(valor: str) -> bool:
+    return str(valor or "").lower().endswith(IMAGENS)
+
+
 def ler(arquivo: Path) -> dict:
-    return conferir(Path(arquivo).read_text(encoding="utf-8"), Path(arquivo).name)
+    """Lê e valida. Imagem com caminho relativo (template, logo, marca d'água) vale a partir da pasta do preset."""
+    arquivo = Path(arquivo)
+    p = conferir(arquivo.read_text(encoding="utf-8"), arquivo.name)
+    for k in CAMINHOS:
+        v = p["estilo"][k]
+        if v and (k != "marca_dagua" or eh_imagem(v)) and not Path(v).expanduser().is_absolute():
+            p["estilo"][k] = str((arquivo.parent / v).resolve())
+    return p
 
 
 def ativos(onde: Path) -> list[tuple[dict, Path]]:
@@ -148,7 +184,7 @@ def ativo(onde: Path) -> tuple[dict | None, Path | None]:
 def achatar(p: dict) -> dict:
     """Preset -> as chaves de sempre (canais, cortes_por_dia, modo_aprovacao...), que o resto do código já lê."""
     return {"preset": p["nome"], "tratamento": p["tratamento"], **p["fontes"], **p["escolha"], **p["texto"],
-            "modo_aprovacao": not p["publicacao"]["auto_publish"]}
+            **p["estilo"], "modo_aprovacao": not p["publicacao"]["auto_publish"]}
 
 
 # o que a skill (vnz.py) lê do preset.json, com os nomes do config.json dela
@@ -156,7 +192,12 @@ PARA_SKILL = {"nome_canal": "nome_canal", "marca": "marca", "idioma": "idioma", 
               "hashtags_base": "hashtags_padrao", "credito": "credito", "rodape": "rodape", "tom": "tom",
               "regras": "regras", "tipos": "tipos", "canais": "canais", "nota_minima": "nota_minima",
               "preset": "preset", "tratamento": "tratamento", "duracao_min": "duracao_min",
-              "duracao_max": "duracao_max", "altura_min": "altura_min"}
+              "duracao_max": "duracao_max", "altura_min": "altura_min",
+              # estilo: a skill chama o layout de "estilo" desde antes dos presets
+              "layout": "estilo", "template": "template", "logo": "logo", "versao_ig": "versao_ig",
+              "legenda": "legenda", "titulo_na_tela": "titulo_na_tela", "cortar_silencio": "cortar_silencio",
+              "normalizar_audio": "normalizar_audio", "marca_dagua": "marca_dagua",
+              "desfocar_overlay": "desfocar_overlay", "capa": "capa"}
 
 
 def para_skill(cfg: dict) -> dict:

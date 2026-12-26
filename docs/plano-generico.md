@@ -1,6 +1,6 @@
 # Plano: de "cortes do Coringa" para clipper genérico com presets
 
-Status: aprovado em 2026-12-25. Feito: etapas 1 (motor de presets), 2 (textos e IA do preset), 3 (fontes e fila) e 4 (tratamento curto).
+Status: aprovado em 2026-12-25. Feito: etapas 1 (motor de presets), 2 (textos e IA do preset), 3 (fontes e fila), 4 (tratamento curto) e 5 (estilo por preset).
 
 ## 1. Diagnóstico do projeto atual
 

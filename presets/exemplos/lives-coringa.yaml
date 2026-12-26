@@ -46,3 +46,8 @@ texto:
 
 publicacao:
   auto_publish: off
+
+estilo:
+  layout: tweet
+  # logo do cabeçalho do tweet (o caminho vale depois de copiar este arquivo pra presets\)
+  logo: ../.claude/skills/vnz-cortes/marca/logo.png

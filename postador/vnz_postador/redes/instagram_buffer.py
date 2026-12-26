@@ -15,4 +15,4 @@ def postar(corte: Corte, agendar_para: datetime | None = None) -> str:
                           "firstComment": (corte.pergunta or None) if comentario else None}}
     # Reels com borda perde alcance: usa a versão em tela cheia (_ig.mp4) quando a skill gerou uma
     return buffer.criar_post(buffer.canal_id("instagram"), corte.texto_curto()[:2200], corte.video_ig or corte.video,
-                             meta, agendar_para)
+                             meta, agendar_para, capa_ms=corte.capa_ms())

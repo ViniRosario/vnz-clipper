@@ -111,10 +111,16 @@ Use `tipo` sempre com um dos `tipos` do preset (o `relatorio` agrupa por ele). S
   com a palavra falada em amarelo e números/destaques em verde, título fixo na zona segura, áudio em −14 LUFS,
   desfoque de logo/patrocinador/QR code fixo fora da câmera (`"desfocar_overlay": false` desliga; em gameplay o
   minimapa fixo pode ser desfocado junto) e as duas versões (tweet + `_ig` tela cheia; `"versao_ig": false` desliga).
-- **Estilo "tweet"** (padrão do `fazer`, pro TikTok e Shorts): fundo branco, cabeçalho com logo (`marca/logo.png`),
-  nome do canal e @ do preset, título em frase normal e o vídeo num cartão de cantos arredondados (câmera em cima,
-  conteúdo embaixo, @ no topo do conteúdo, barra amarela de progresso). `fazer NOME --estilo classico` faz só a
-  versão em tela cheia (e ela vai pras 3 redes). O `narrar` (curiosidades) continua tela cheia.
+- **Estilo "tweet"** (padrão do `fazer`, pro TikTok e Shorts): fundo branco, cabeçalho com o logo do preset
+  (`estilo.logo`; sem preset, `marca/logo.png`), nome do canal e @ do preset, título em frase normal e o vídeo num
+  cartão de cantos arredondados (câmera em cima, conteúdo embaixo, @ no topo do conteúdo, barra amarela de
+  progresso). O `narrar` (curiosidades) continua tela cheia.
+- O layout vem do preset (`estilo.layout`): `tweet`, `classico` (câmera em cima, jogo embaixo), `tela_cheia`,
+  `desfocado` (o vídeo inteiro sobre ele mesmo desfocado) ou `template` (o vídeo inteiro sobre uma imagem).
+  `fazer NOME --estilo X` vale mais que o preset. Só o `tweet` faz também o `_ig.mp4`; os outros vão pras 3 redes.
+- O preset também liga e desliga legenda, título na tela, corte seco (`cortar_silencio`), volume normalizado e a
+  marca d'água (texto ou imagem no canto). A capa sai sozinha (`capa: auto` = o quadro mais nítido do começo) e
+  vai pra ficha como `capa_ms`.
 
 ### Títulos (texto no vídeo) e post
 - `titulo`: até ~45 letras, cria curiosidade sem entregar o final. Aparece como frase normal (a 1ª letra maiúscula).

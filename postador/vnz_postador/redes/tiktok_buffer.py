@@ -13,4 +13,5 @@ from ..corte import Corte
 def postar(corte: Corte, agendar_para: datetime | None = None) -> str:
     notificacao = os.getenv("BUFFER_TIKTOK_MODO", "automatico").strip().lower().startswith("notif")
     return buffer.criar_post(buffer.canal_id("tiktok"), corte.texto_curto()[:2200], corte.video,
-                             {"tiktok": {"isAiGenerated": False}}, agendar_para, notificacao)
+                             {"tiktok": {"isAiGenerated": False}}, agendar_para, notificacao,
+                             capa_ms=corte.capa_ms())

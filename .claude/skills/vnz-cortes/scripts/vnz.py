@@ -79,7 +79,9 @@ def cfg():
     padrao = {"pasta_saida": PASTA_PADRAO, "modelo_whisper": "small", "voz": "pt-BR-AntonioNeural",
               "velocidade_voz": "+12%", "marca": "", "estilo": "tweet", "nome_canal": "",
               "idioma": "pt", "canais": CANAIS_PADRAO, "hashtags_padrao": "",
-              "versao_ig": True, "desfocar_overlay": True,
+              "versao_ig": True, "desfocar_overlay": True, "template": "", "logo": "", "legenda": True,
+              "titulo_na_tela": True, "cortar_silencio": True, "normalizar_audio": True, "marca_dagua": "",
+              "capa": "auto",
               "comentarios_tela": False, "congela": False,   # o Vini pediu pra tirar os dois em 22/12/2026
               "modelo_legenda": "large-v3-turbo",   # só a legenda dos cortes; a live inteira usa o modelo_whisper
               "vocabulario": "", "credito": "🎥 Créditos: {canal} — {link}", "rodape": ""}
@@ -1049,7 +1051,7 @@ def quebrar_comentario(txt, max_ch=24):
 
 
 def escrever_ass(caminho, titulo, palavras, dur, y_leg, destaques=(), marca="", y_titulo=Y_TITULO, tweet=None,
-                 comentarios=(), congela=None):
+                 comentarios=(), congela=None, marca_dagua=""):
     """Título-gancho fixo no topo (zona segura) + legenda de 1–3 palavras com a palavra falada em amarelo e
     um 'pop' de escala. Palavras de destaque (números, nomes) ficam verdes e maiores.
     tweet = {geo, topo_jogo, fonte, nome}: cabeçalho de tweet, título em frase normal, @ no topo do jogo e
@@ -1113,6 +1115,8 @@ def escrever_ass(caminho, titulo, palavras, dur, y_leg, destaques=(), marca="", 
                       f"{quebrar_titulo(titulo)}")
     if marca:
         linhas.append(f"Dialogue: 1,{_t(0)},{_t(dur)},Marca,,0,0,0,,{{\\an5\\pos(525,{y_titulo + 120})}}{_limpo(marca)}")
+    if marca_dagua:             # canto de cima à direita, fora da zona dos botões do TikTok
+        linhas.append(f"Dialogue: 4,{_t(0)},{_t(dur)},Marca,,0,0,0,,{{\\an9\\pos({L - 40},{60})}}{_limpo(marca_dagua)}")
     # grupos curtos: quebra em pausa, pontuação ou a cada 3 palavras (no máx. ~16 letras por tela)
     grupos, g = [], []
     for w in palavras:
@@ -1197,6 +1201,11 @@ def _par(v):
     return max(2, int(v) // 2 * 2)
 
 
+def _pos(v):
+    """Posição (pode ser 0), par."""
+    return max(0, int(v) // 2 * 2)
+
+
 def filtro_layout(W, H, rosto, entrada="[0:v]", saida="[base]"):
     if rosto is None:
         # sem câmera: jogo grande no meio (cortando as bordas) sobre o próprio jogo desfocado
@@ -1221,6 +1230,55 @@ def filtro_layout(W, H, rosto, entrada="[0:v]", saida="[base]"):
     return (f"{entrada}split=2[a][b];[a]crop={_par(cw)}:{_par(ch)}:{_par(cx)}:{_par(cy)},scale={L}:{CAM_H},setsar=1[cam];"
             f"[b]crop={_par(gw)}:{_par(H)}:{_par(gx)}:0,scale={L}:{JOGO_H},setsar=1[jogo];"
             f"[cam][jogo]vstack=inputs=2{saida}"), CAM_H + 520, CAM_H
+
+
+def filtro_tela_cheia(W, H, rosto, entrada="[0:v]", saida="[base]"):
+    """O vídeo ocupa a tela toda: corta as bordas pra caber em 9:16, centrado no rosto se tiver."""
+    if W / H > L / A:
+        cw, ch, cy = H * L / A, H, 0
+        meio = rosto[0] + rosto[2] / 2 if rosto is not None else W / 2
+        cx = min(max(meio - cw / 2, 0), W - cw)
+    else:
+        cw, ch, cx = W, W * A / L, 0
+        cy = (H - ch) / 2
+    return (f"{entrada}crop={_par(cw)}:{_par(ch)}:{_pos(cx)}:{_pos(cy)},scale={L}:{A},setsar=1{saida}"), 1400, Y_TITULO
+
+
+def caixa_inteira(W, H, larg, alt_max):
+    """Largura, altura e topo do vídeo inteiro (sem cortar nada) numa caixa de larg x alt_max, no meio da tela."""
+    vh = min(alt_max, larg * H / W)
+    vw = vh * W / H
+    return _par(vw), _par(vh), _pos((A - vh) / 2)
+
+
+def posicoes(y0, vh):
+    """Título logo acima do vídeo e legenda logo abaixo, quando sobra espaço; senão, os lugares de sempre."""
+    y_tit = y0 - 150 if y0 >= 330 else Y_TITULO
+    y_leg = y0 + vh + 130 if A - (y0 + vh) >= 330 else 1430
+    return y_leg, y_tit
+
+
+def filtro_desfocado(W, H, rosto, entrada="[0:v]", saida="[base]"):
+    """O vídeo inteiro (nada cortado) sobre ele mesmo ampliado e desfocado."""
+    vw, vh, y0 = caixa_inteira(W, H, L, A)
+    return (f"{entrada}split=2[a][b];[a]scale={L}:{A}:force_original_aspect_ratio=increase,crop={L}:{A},"
+            f"boxblur=28:2,eq=brightness=-0.12[bg];[b]scale={vw}:{vh}[fg];"
+            f"[bg][fg]overlay=(W-w)/2:{y0},setsar=1{saida}"), *posicoes(y0, vh)
+
+
+FUNDO = "fundo_template"            # cópia da imagem do template na pasta de trabalho (o ffmpeg lê pelo nome curto)
+
+
+def filtro_template(W, H, rosto, entrada="[0:v]", saida="[base]"):
+    """O vídeo inteiro numa caixa sobre a imagem do template (o vídeo é a entrada principal e a imagem se repete,
+    assim a duração é a do vídeo)."""
+    vw, vh, y0 = caixa_inteira(W, H, L - 120, 1300)
+    return (f"{entrada}split=2[a][b];[a]scale={L}:{A},setsar=1[tela];movie={FUNDO},scale={L}:{A},setsar=1[img];"
+            f"[tela][img]overlay=0:0[bg];[b]scale={vw}:{vh}[fg];[bg][fg]overlay=(W-w)/2:{y0},setsar=1{saida}"), \
+        *posicoes(y0, vh)
+
+
+LAYOUTS = {"tela_cheia": filtro_tela_cheia, "desfocado": filtro_desfocado, "template": filtro_template}
 
 
 # =============================================================== estilo "tweet" (o do canal)
@@ -1253,7 +1311,14 @@ def geo_tweet(titulo):
     return {"x": TW_X, "y": topo, "w": w, "h": h, "cam_h": TW_CAM_H, "linhas": n}
 
 
-def moldura_tweet(geo, destino):
+def logo_tweet():
+    """O logo redondo do cabeçalho: o do preset (vazio = sem logo). Sem preset, o da pasta marca\\ da skill."""
+    if _PRESET:
+        return Path(_PRESET["logo"]).expanduser() if _PRESET.get("logo") else None
+    return LOGO
+
+
+def moldura_tweet(geo, destino, logo=None):
     """PNG 1080x1920: branco por cima de tudo, com um buraco de cantos arredondados pro vídeo e o logo redondo."""
     import cv2
     import numpy as np
@@ -1265,9 +1330,9 @@ def moldura_tweet(geo, destino):
     for cx, cy in ((x0 + r, y0 + r), (x1 - r, y0 + r), (x0 + r, y1 - r), (x1 - r, y1 - r)):
         cv2.circle(furo, (cx, cy), r, 255, -1, cv2.LINE_AA)
     m[..., 3] = 255 - furo
-    if LOGO.exists():
+    if logo and Path(logo).exists():
         d, cx, cy = 104, 108, 96
-        logo = cv2.imdecode(np.fromfile(str(LOGO), np.uint8), cv2.IMREAD_COLOR)
+        logo = cv2.imdecode(np.fromfile(str(logo), np.uint8), cv2.IMREAD_COLOR)
         logo = cv2.resize(logo, (d, d), interpolation=cv2.INTER_AREA)
         circ = np.zeros((d, d), np.uint8)
         cv2.circle(circ, (d // 2, d // 2), d // 2 - 1, 255, -1, cv2.LINE_AA)
@@ -1463,7 +1528,11 @@ def fontes_tweet(pasta_fontes):
     return "Segoe UI" if (Path(pasta_fontes) / "segoeui.ttf").exists() else "Montserrat ExtraBold"
 
 
-def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0, tweet=None, foco=None):
+MARCA_IMG = "marca_dagua_img"        # cópia da imagem da marca d'água na pasta de trabalho
+
+
+def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0, tweet=None, foco=None, normalizar=True,
+           marca_img=False):
     """Corta os pedaços, alterna zoom (punch-in) a cada corte, junta, põe legenda e normaliza o áudio.
     tweet = (geo, moldura.png): o zoom mexe só no cartão, que depois vai pra tela branca com a moldura por cima.
     Segmento (p, p, dur) = congela: 1 quadro parado em p, zoom forte na reação (foco = y da câmera), sem som."""
@@ -1499,18 +1568,50 @@ def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0, tweet=None, 
         cat += f"[vv{i}][aa{i}]"
     partes.append(f"{cat}concat=n={n}:v=1:a=1[vc][ac]")
     entradas = ["-i", video]
+    fim_v = "[vl]" if marca_img else "[v]"
     if tweet:
         geo, moldura = tweet
         entradas += ["-i", moldura]
         partes.append(f"[vc]pad={L}:{A}:{geo['x']}:{geo['y']}:white[pd];[pd][1:v]overlay=0:0[vm]")
-        partes.append(f"[vm]format=yuv420p,ass={ass_nome}:fontsdir=fontes[v]")
+        partes.append(f"[vm]format=yuv420p,ass={ass_nome}:fontsdir=fontes{fim_v}")
     else:
-        partes.append(f"[vc]format=yuv420p,ass={ass_nome}:fontsdir=fontes[v]")
-    partes.append("[ac]loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+        partes.append(f"[vc]format=yuv420p,ass={ass_nome}:fontsdir=fontes{fim_v}")
+    if marca_img:               # imagem no canto de cima à direita, 70% opaca, até 220 px de largura
+        partes.append(f"movie={MARCA_IMG},scale='min(220,iw)':-1,format=rgba,colorchannelmixer=aa=0.7[mk];"
+                      f"[vl][mk]overlay=W-w-40:40,format=yuv420p[v]")
+    partes.append("[ac]loudnorm=I=-14:TP=-1.5:LRA=11[aout]" if normalizar else "[ac]anull[aout]")
     rodar(["ffmpeg", "-y", "-v", "error", "-stats", *entradas, "-filter_complex", ";".join(partes),
            "-map", "[v]", "-map", "[aout]", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
            "-profile:v", "high", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
            "-movflags", "+faststart", saida], cwd=cwd)
+
+
+def escolher_capa(video, dur, capa="auto"):
+    """Milissegundo do quadro da capa. auto = o mais nítido e colorido entre 0,5 s e o primeiro terço (no máx.
+    15 s): quadro tremido, preto ou de transição não vira capa."""
+    if capa == "inicio":
+        return 0
+    if isinstance(capa, (int, float)) and not isinstance(capa, bool):
+        return int(min(max(capa, 0), max(dur - 0.1, 0)) * 1000)
+    import cv2
+    import numpy as np
+    cap = cv2.VideoCapture(str(video))
+    melhor, nota_melhor = 1000, -1.0
+    t = 0.5
+    while t <= max(0.6, min(15.0, dur / 3)):
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+        ok, q = cap.read()
+        if not ok:
+            break
+        cinza = cv2.cvtColor(cv2.resize(q, (270, 480)), cv2.COLOR_BGR2GRAY)
+        nitidez = cv2.Laplacian(cinza, cv2.CV_64F).var()
+        cor = float(np.mean(cv2.cvtColor(cv2.resize(q, (270, 480)), cv2.COLOR_BGR2HSV)[..., 1]))
+        nota = nitidez * (0.5 + cor / 255) * (0.2 if cinza.mean() < 25 else 1)
+        if nota > nota_melhor:
+            melhor, nota_melhor = int(t * 1000), nota
+        t += 0.5
+    cap.release()
+    return melhor
 
 
 def baixar_trecho(url, s, e, destino):
@@ -1587,7 +1688,7 @@ def texto_post(m, credito, arquivos=None):
             f"HASHTAGS:\n{tags}\n\n{credito}\n" + (f"{rodape}\n" if rodape else ""))
 
 
-def escrever_textos(pasta, base, m, info, dur, arquivos):
+def escrever_textos(pasta, base, m, info, dur, arquivos, capa_ms=None):
     """Ficha (.json) e texto dos posts (.txt) do corte. O .txt fica por último: é ele que diz pro postador que o corte
     está pronto, e nessa hora a ficha já precisa estar lá dizendo se falta aprovar."""
     url = info.get("url") or ""
@@ -1599,6 +1700,8 @@ def escrever_textos(pasta, base, m, info, dur, arquivos):
              "fim": m["fim"], "duracao_s": round(dur), "nota": m.get("nota"), "tipo": m.get("tipo", ""),
              "porque": m.get("porque", ""), "titulo": m["titulo"], "legenda": m.get("post") or frase(m["titulo"]),
              "hashtags": m.get("hashtags", ""), "criado_em": dt.datetime.now().isoformat(timespec="seconds")}
+    if capa_ms is not None:
+        ficha["capa_ms"] = capa_ms
     (pasta / f"{base}.json").write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")
     # arquivo do PC: sem link pra creditar (e o caminho da sua pasta não vai pro post)
     credito = "" if local else preencher(cfg().get("credito") or "", canal=info.get("canal"), link=fonte,
@@ -1711,6 +1814,22 @@ def fazer(a):
     c = cfg()
     estilo = getattr(a, "estilo", None) or c.get("estilo", "tweet")
     versao_ig = estilo == "tweet" and c.get("versao_ig", True)
+    if estilo == "template":
+        fundo = Path(c.get("template") or "").expanduser()
+        if fundo.is_file():
+            shutil.copy2(fundo, pasta / FUNDO)
+        else:
+            print(f"aviso: não achei a imagem do template ({c.get('template') or 'vazio'}); usei o desfocado", flush=True)
+            estilo = "desfocado"
+    marca_dagua, marca_img = c.get("marca_dagua") or "", False
+    if marca_dagua.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+        if Path(marca_dagua).expanduser().is_file():
+            shutil.copy2(Path(marca_dagua).expanduser(), pasta / MARCA_IMG)
+            marca_img = True
+        else:
+            print(f"aviso: não achei a imagem da marca d'água ({marca_dagua}); segui sem", flush=True)
+        marca_dagua = ""
+    logo = logo_tweet()
     fonte_tw = fontes_tweet(pasta / "fontes") if estilo == "tweet" else None
     so = {int(x) for x in re.findall(r"\d+", getattr(a, "so", None) or "")}   # --so 3  ou  --so 1,3
     inteiro = bool(info.get("curto"))           # tratamento curto: vai inteiro, sem gancho, congela nem corte seco
@@ -1745,7 +1864,12 @@ def fazer(a):
         print("   ouvindo o trecho pra legenda exata…", flush=True)
         palavras = ouvir_legenda(bruto, m.get("destaques") or [])
         db, passo = db_janelas(bruto)
-        segmentos = [(0.0, duracao(bruto))] if inteiro else cortes_secos(palavras, s - off, e - off, db, passo)
+        if inteiro:
+            segmentos = [(0.0, duracao(bruto))]
+        elif not c.get("cortar_silencio", True):
+            segmentos = [(s - off, e - off)]
+        else:
+            segmentos = cortes_secos(palavras, s - off, e - off, db, passo)
         flash = 0
         if gs is not None:
             segmentos = [(gs - off, ge - off)] + segmentos
@@ -1774,12 +1898,18 @@ def fazer(a):
             if est == "tweet":
                 geo = geo_tweet(m["titulo"])
                 moldura = f"moldura_{i:02d}.png"
-                moldura_tweet(geo, pasta / moldura)
+                moldura_tweet(geo, pasta / moldura, logo)
                 layout = filtro_tweet(W, H, rosto, geo, tela, entrada=ent)
                 foco = geo["cam_h"] / 2 if rosto is not None else None
                 y_com = layout[2] - 70 if rosto is not None else geo["y"] + 170
                 extra = {"tweet": {"geo": geo, "topo_jogo": layout[2], "fonte": fonte_tw, "nome": c.get("nome_canal")}}
                 tweet = (geo, moldura)
+            elif est in LAYOUTS:
+                layout = LAYOUTS[est](W, H, rosto, entrada=ent)
+                foco = None
+                y_com = 600
+                extra = {"y_titulo": layout[2]}
+                tweet = None
             else:
                 layout = filtro_layout(W, H, rosto, entrada=ent)
                 foco = CAM_H / 2 if rosto is not None else None
@@ -1787,15 +1917,20 @@ def fazer(a):
                 extra = {"y_titulo": layout[2]}
                 tweet = None
             layout = ((pre + ";" if pre else "") + layout[0], layout[1], layout[2])
-            escrever_ass(ass, m["titulo"], pal_edit, dur, layout[1], m.get("destaques", []), c.get("marca", ""),
-                         comentarios=[(x, y, t, y_com) for x, y, t in coments],
-                         congela=(jc[0], jc[1], cong.get("texto") or "", layout[1]) if jc else None, **extra)
+            escrever_ass(ass, m["titulo"] if c.get("titulo_na_tela", True) else "",
+                         pal_edit if c.get("legenda", True) else [], dur, layout[1], m.get("destaques", []),
+                         c.get("marca", ""), comentarios=[(x, y, t, y_com) for x, y, t in coments],
+                         congela=(jc[0], jc[1], cong.get("texto") or "", layout[1]) if jc else None,
+                         marca_dagua=marca_dagua, **extra)
             print(f"   montando {nome_mp4} ({dur:.0f}s, {len(segmentos)} pedaços, estilo {est}, "
                   f"{len(coments)} comentário(s){', congela' if jc else ''})…", flush=True)
-            montar(bruto.name, segmentos, ass.name, saida_dia / nome_mp4, layout, pasta, flash, tweet, foco)
+            montar(bruto.name, segmentos, ass.name, saida_dia / nome_mp4, layout, pasta, flash, tweet, foco,
+                   normalizar=c.get("normalizar_audio", True), marca_img=marca_img)
             print(f"   ✓ {saida_dia / nome_mp4}")
         arquivos = {"tiktok_shorts": versoes[0][1], "instagram": versoes[1][1] if versao_ig else versoes[0][1]}
-        escrever_textos(saida_dia, base, m, info, dur, arquivos)
+        capa_ms = escolher_capa(saida_dia / versoes[0][1], dur, c.get("capa", "auto"))
+        print(f"   capa: quadro de {capa_ms / 1000:.1f}s", flush=True)
+        escrever_textos(saida_dia, base, m, info, dur, arquivos, capa_ms)
         registrar({"data": dt.date.today().isoformat(), "arquivo": versoes[0][1], "modo": "reacao",
                    "titulo": m["titulo"], "fonte": info.get("url"), "inicio": m["inicio"], "fim": m["fim"],
                    "duracao_s": round(dur), "tipo": m.get("tipo", ""), "nota": m.get("nota", ""),
@@ -2043,8 +2178,9 @@ def main():
     p.set_defaults(f=escolher)
     p = sub.add_parser("fazer")
     p.add_argument("nome")
-    p.add_argument("--estilo", choices=["tweet", "classico"],
-                   help="tweet = cartão branco do canal (padrão); classico = vídeo em tela cheia")
+    p.add_argument("--estilo", choices=["tweet", "classico", "tela_cheia", "desfocado", "template"],
+                   help="vale mais que o layout do preset: tweet (cartão branco), classico (câmera em cima), "
+                        "tela_cheia, desfocado (inteiro sobre ele mesmo desfocado) ou template (sobre uma imagem)")
     p.add_argument("--so", help="só esses momentos do escolhidos.json (ex.: 3 ou 1,3), pra refazer o que faltou")
     p.add_argument("--preset", help="troca o preset.json da pasta de trabalho por este")
     p.set_defaults(f=fazer)

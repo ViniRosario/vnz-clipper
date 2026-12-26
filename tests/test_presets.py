@@ -79,9 +79,26 @@ class TestPresets(unittest.TestCase):
         self.preset("a", "escolha:\n  cortes_por_dai: 2\n")
         with self.assertRaisesRegex(config.ErroConfig, "em escolha, não conheço cortes_por_dai"):
             config.ler(self.config)
-        self.preset("a", "estilo: bonito\n")
-        with self.assertRaisesRegex(config.ErroConfig, "não conheço estilo"):
+        self.preset("a", "visual: bonito\n")
+        with self.assertRaisesRegex(config.ErroConfig, "não conheço visual"):
             config.ler(self.config)
+
+    def test_estilo_conferido_e_imagem_relativa_a_pasta_do_preset(self):
+        for texto, msg in (("estilo:\n  layout: bonito\n", "layout precisa"),
+                           ("estilo:\n  layout: template\n", "precisa da imagem"),
+                           ("estilo:\n  legenda: talvez\n", "legenda precisa ser on ou off"),
+                           ("estilo:\n  capa: meio\n", "capa precisa"),
+                           ("estilo:\n  logo: logo.gif\n", "logo precisa ser uma imagem")):
+            with self.subTest(texto):
+                self.preset("a", texto)
+                with self.assertRaisesRegex(config.ErroConfig, msg):
+                    config.ler(self.config)
+        arq = self.preset("a", "estilo:\n  layout: template\n  template: fundos/f.png\n  marca_dagua: \"@eu\"\n"
+                               "  capa: 2.5\n")
+        c = config.ler(self.config)
+        self.assertEqual(Path(c["template"]), (arq.parent / "fundos" / "f.png").resolve())
+        self.assertEqual((c["marca_dagua"], c["capa"], c["layout"]), ("@eu", 2.5, "template"))
+        self.assertEqual(presets.para_skill(c)["estilo"], "template")
 
     def test_valores_errados_dizem_qual_chave(self):
         for texto, chave in (("escolha:\n  nota_minima: alta\n", "nota_minima"),

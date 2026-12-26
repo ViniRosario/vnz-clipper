@@ -121,8 +121,9 @@ def enviar_video(caminho: Path) -> str:
 
 
 def criar_post(canal: str, texto: str, video: Path, metadata: dict, agendar_para: datetime | None = None,
-               notificacao: bool = False) -> str:
-    """Agenda o vídeo no canal. Sem horário: publica daqui a ~2 min. Devolve o id do post no Buffer."""
+               notificacao: bool = False, capa_ms: int = 1000) -> str:
+    """Agenda o vídeo no canal. Sem horário: publica daqui a ~2 min. Devolve o id do post no Buffer.
+    capa_ms: o quadro da capa (a skill escolhe e guarda na ficha)."""
     asset = enviar_video(Path(video))
     quando = agendar_para or datetime.now(timezone.utc) + timedelta(minutes=2)
     if quando.tzinfo is None:
@@ -133,7 +134,7 @@ def criar_post(canal: str, texto: str, video: Path, metadata: dict, agendar_para
         "schedulingType": Enum("notification" if notificacao else "automatic"),
         "mode": Enum("customScheduled"),
         "dueAt": quando.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-        "assets": [{"video": {"id": asset, "metadata": {"thumbnailOffset": 1000}}}],
+        "assets": [{"video": {"id": asset, "metadata": {"thumbnailOffset": int(capa_ms)}}}],
         "metadata": metadata,
     }
     q = (f"mutation {{ createPost(input: {_literal(entrada)}) {{ __typename "

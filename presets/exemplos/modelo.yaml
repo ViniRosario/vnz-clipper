@@ -33,8 +33,8 @@ escolha:
   altura_min: 360         # resolução mínima (altura em pixels): menos que isso fica feio no celular
 
 texto:
-  nome_canal: ""          # nome do SEU canal (aparece no cabeçalho do estilo tweet). Vazio = o do config da skill
-  marca: ""               # @ do seu canal (estilo tweet e rodapé). Vazio = o do config da skill
+  nome_canal: ""          # nome do SEU canal (aparece no cabeçalho do layout tweet). Vazio = sem nome
+  marca: ""               # @ do seu canal (layout tweet, embaixo do título e rodapé). Vazio = sem @
   idioma: pt              # idioma da fala dos vídeos (transcrição)
   tom: ""                 # como os títulos e legendas devem soar (ex.: "engraçado e casual", "direto e curioso")
   regras: ""              # regras do nicho pro Claude: o que vale corte, fórmulas de título, o que evitar
@@ -43,6 +43,22 @@ texto:
   credito: "🎥 Créditos: {canal} — {link}"   # {canal} = de quem é o vídeo, {link} = link no minuto do corte
   rodape: ""              # última linha do post (ex.: "🔔 Segue o {marca} pra mais cortes")
   vocabulario: ""         # nomes que a transcrição precisa acertar, separados por vírgula
+
+estilo:
+  # tweet = fundo branco com cabeçalho de tweet e o vídeo num cartão; classico = câmera em cima e jogo embaixo;
+  # tela_cheia = o vídeo ocupa a tela toda (corta as bordas); desfocado = o vídeo inteiro sobre ele mesmo desfocado;
+  # template = o vídeo inteiro sobre uma imagem sua (1080x1920)
+  layout: tweet
+  template: ""            # imagem de fundo do layout template (caminho relativo a esta pasta ou completo)
+  logo: ""                # logo redondo do cabeçalho do tweet (imagem). Vazio = sem logo
+  versao_ig: on           # no layout tweet, também faz a versão classico pro Instagram (_ig.mp4)
+  legenda: on             # legenda palavra por palavra
+  titulo_na_tela: on      # título-gancho em cima do vídeo
+  cortar_silencio: on     # tira as pausas (corte seco). O tratamento curto nunca corta, pra manter o timing
+  normalizar_audio: on    # volume igual em todos os cortes (-14 LUFS, o das redes)
+  marca_dagua: ""         # texto (ex.: "@seucanal") ou imagem PNG no canto. Vazio = sem
+  desfocar_overlay: on    # desfoca logos e QR codes de terceiros que ficam parados na tela
+  capa: auto              # quadro da capa: auto (o mais nítido do começo), inicio, ou o segundo (ex.: 2.5)
 
 publicacao:
   # off = modo revisão: o corte espera você aprovar no app antes de poder ser postado. on = já sai aprovado.

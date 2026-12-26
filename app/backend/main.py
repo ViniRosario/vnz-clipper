@@ -34,7 +34,7 @@ from vnz_postador import acoes, auto, buffer  # noqa: E402
 from vnz_postador.corte import Corte  # noqa: E402
 
 import escolha_ia  # noqa: E402
-from clipper import alertas, auto as modo_auto, config, presets  # noqa: E402
+from clipper import alertas, auto as modo_auto, config, painel, presets  # noqa: E402
 from clipper.banco import Banco  # noqa: E402
 from tarefas import TAREFAS, VNZ_CMD, ErroSkill, Tarefa, enfileirar, rodar_comando, rodar_skill  # noqa: E402
 
@@ -514,7 +514,8 @@ def ver_automatico():
         return {"titulo": c["titulo"], "nota": c["nota"], "origem": c["origem"], "video": c["video"]["titulo"],
                 "url": c["video"]["url"], "inicio": c["inicio"], "postado": reg.get(c["arquivo"], {})}
 
-    return {"modo": cfg["modo"], "preset": cfg["preset"], "modo_aprovacao": cfg["modo_aprovacao"],
+    return {"modo": cfg["modo"], "preset": cfg["preset"], "presets": cfg.get("presets") or [],
+            "modo_aprovacao": cfg["modo_aprovacao"],
             "cortes_por_dia": cfg["cortes_por_dia"],
             "erro": erro, "rodando": _rodada_em_andamento(), **_agendamento(),
             "alertas": alertas.abertos()[:20],
@@ -580,6 +581,130 @@ def _ler_hist() -> tuple[list[str], list[dict]]:
     with open(_arq_hist(), encoding="utf-8-sig", newline="") as f:
         r = csv.DictReader(f, delimiter=";")
         return list(r.fieldnames or []), list(r)
+
+
+# =============================================================== presets
+class PedidoPreset(BaseModel):
+    nome: str
+
+
+class TextoPreset(BaseModel):
+    texto: str
+
+
+class ChavesPreset(BaseModel):
+    ativo: bool | None = None
+    auto_publish: bool | None = None
+
+
+def _gravar_preset(arq: Path, texto: str) -> None:
+    """Grava e confere que os ativos continuam sem nome repetido; se não, volta o arquivo como era."""
+    antes = arq.read_text(encoding="utf-8") if arq.exists() else None
+    arq.write_text(texto, encoding="utf-8", newline="\n")
+    try:
+        presets.ativos(arq.parent)
+    except config.ErroConfig:
+        if antes is None:
+            arq.unlink()
+        else:
+            arq.write_text(antes, encoding="utf-8", newline="\n")
+        raise
+
+
+@app.get("/api/presets")
+def listar_presets():
+    return {"presets": painel.listar_presets(), "pasta": str(presets.pasta())}
+
+
+@app.get("/api/presets/{arquivo}")
+def ver_preset(arquivo: str):
+    arq = painel.arquivo_preset(arquivo)
+    if not arq.exists():
+        raise HTTPException(404, "Esse preset não existe.")
+    return {"arquivo": arq.name, "texto": arq.read_text(encoding="utf-8")}
+
+
+@app.put("/api/presets/{arquivo}")
+def salvar_preset(arquivo: str, t: TextoPreset):
+    """O texto inteiro do preset (editor do app). Conferido antes de gravar: com erro, nada muda."""
+    arq = painel.arquivo_preset(arquivo)
+    if not arq.exists():
+        raise HTTPException(404, "Esse preset não existe.")
+    presets.conferir(t.texto, arq.name)
+    _gravar_preset(arq, t.texto)
+    return {"ok": True}
+
+
+@app.patch("/api/presets/{arquivo}")
+def mudar_preset(arquivo: str, c: ChavesPreset):
+    """Liga/desliga o preset ou a revisão (auto_publish) sem mexer no resto do arquivo nem nos comentários."""
+    arq = painel.arquivo_preset(arquivo)
+    if not arq.exists():
+        raise HTTPException(404, "Esse preset não existe.")
+    novas = c.model_dump(exclude_none=True)
+    if novas:
+        texto = presets.trocar(arq.read_text(encoding="utf-8"), novas)
+        presets.conferir(texto, arq.name)
+        _gravar_preset(arq, texto)
+    return {"ok": True}
+
+
+@app.post("/api/presets")
+def criar_preset(p: PedidoPreset):
+    """Preset novo a partir do modelo comentado, desligado: ligue depois de pôr as fontes."""
+    nome = p.nome.strip()
+    slug = re.sub(r"[^a-z0-9_-]+", "-", nome.lower()).strip("-")[:40]
+    if not slug:
+        raise HTTPException(400, "Dê um nome ao preset.")
+    arq = painel.arquivo_preset(f"{slug}.yaml")
+    if arq.exists():
+        raise HTTPException(409, f"Já existe um preset em {arq.name}.")
+    presets.criar(arq, {"ativo": False}, nome)
+    return {"ok": True, "arquivo": arq.name}
+
+
+# =============================================================== fila por etapa e falhas
+@app.get("/api/fila")
+def ver_fila():
+    reg, falhas_envio = acoes.ler_registro(), acoes.ler_falhas()
+    nomes = [p["nome"] for p in painel.listar_presets() if p.get("ativo")]
+    banco = Banco()
+    try:
+        linhas = painel.fila(banco, nomes, pasta(), reg, falhas_envio, lambda mp4: Corte(mp4).pendente)
+        falhas = painel.falhas(banco, falhas_envio, acoes.MAX_FALHAS)
+    finally:
+        banco.fechar()
+    for f in falhas:
+        if len(nomes) == 1 and not f["preset"]:
+            f["preset"] = nomes[0]
+        if f["tipo"] == "envio":
+            mp4 = pasta() / f["id"]
+            f["preset"] = Corte(mp4).ficha().get("preset") or "" if mp4.with_suffix(".json").exists() else ""
+            f["titulo"] = Path(f["id"]).stem
+    return {"fila": linhas, "falhas": falhas}
+
+
+class PedidoTentar(BaseModel):
+    tipo: Literal["video", "corte", "envio"]
+    id: str
+    rede: str | None = None
+
+
+@app.post("/api/falhas/tentar")
+def tentar_de_novo(p: PedidoTentar):
+    """Volta pra fila sem espera. Vídeo e corte: na próxima volta do automático. Envio: na próxima postagem."""
+    if p.tipo == "envio":
+        with acoes.trava_postagem():
+            ok = acoes.liberar_falha(p.id, p.rede)
+    else:
+        banco = Banco()
+        try:
+            ok = banco.reabrir_video(p.id) if p.tipo == "video" else p.id.isdigit() and banco.reabrir_corte(int(p.id))
+        finally:
+            banco.fechar()
+    if not ok:
+        raise HTTPException(404, "Não achei essa falha (talvez já tenha dado certo).")
+    return {"ok": True}
 
 
 @app.get("/api/historico")

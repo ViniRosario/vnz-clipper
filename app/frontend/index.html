@@ -13,6 +13,7 @@
     <nav id="abas">
       <button data-aba="novo" class="ativa">Novo corte</button>
       <button data-aba="automatico">Automático <span id="conta-pendentes" class="conta" hidden></span></button>
+      <button data-aba="presets">Presets</button>
       <button data-aba="cortes">Cortes do dia</button>
       <button data-aba="postagens">Postagens</button>
       <button data-aba="historico">Histórico</button>
@@ -71,8 +72,23 @@
           <div id="lista-alertas"></div>
         </div>
 
-        <h3 class="sub" id="titulo-pendentes">Esperando sua aprovação</h3>
+        <div class="bloco">
+          <h2>Fila por etapa</h2>
+          <div class="tabela-rolagem"><table id="tabela-fila" class="fila-etapas"></table></div>
+          <p class="dica">Um número pequeno embaixo da etapa é o que está esperando pra tentar de novo ou saiu da fila;
+            o ponto mostra como foi a última vez (passe o mouse pra ver quando e o erro).</p>
+        </div>
+
+        <div class="linha"><h3 class="sub" id="titulo-pendentes">Esperando sua aprovação</h3><span class="espaco"></span>
+          <label class="pequeno" id="filtro-preset-rotulo" hidden>Preset <select id="filtro-preset"></select></label></div>
         <div id="lista-pendentes" class="grade-cortes"></div>
+
+        <div class="bloco" id="bloco-falhas" hidden>
+          <h2>Falhas</h2>
+          <div id="lista-falhas"></div>
+          <p class="dica">Tentar de novo tira a espera e zera as tentativas: vídeo e corte voltam na próxima volta do
+            automático; envio volta na próxima postagem (ou clique em Agendar a fila agora, na aba Postagens).</p>
+        </div>
 
         <div class="bloco filas">
           <div>
@@ -84,6 +100,20 @@
             <div id="fila-reserva"></div>
           </div>
         </div>
+      </section>
+
+      <!-- ============ PRESETS ============ -->
+      <section id="aba-presets" class="aba" hidden>
+        <div class="bloco">
+          <div class="linha">
+            <h2>Presets</h2><span class="espaco"></span>
+            <form id="form-preset" class="linha"><input id="preset-nome" placeholder="nome do preset novo (ex.: memes)" required>
+              <button>Criar preset</button></form>
+          </div>
+          <p class="dica" id="presets-dica">Cada preset é um nicho: de onde vêm os vídeos, como cortar, o texto, o estilo e onde postar.
+            Vários podem ficar ligados ao mesmo tempo. Preset novo nasce desligado: preencha as fontes e ligue.</p>
+        </div>
+        <div id="lista-presets" class="grade-presets"></div>
       </section>
 
       <!-- ============ CORTES DO DIA ============ -->
@@ -150,6 +180,16 @@
     </aside>
   </div>
 
+  <dialog id="dlg-preset" class="dlg-preset">
+    <form method="dialog" id="form-editar-preset">
+      <div class="linha"><h2 id="dlg-preset-titulo">Preset</h2><span class="espaco"></span>
+        <small class="vazio">Linhas com # são explicações: o modelo comentado está em presets\exemplos\modelo.yaml</small></div>
+      <textarea id="preset-texto" rows="28" spellcheck="false"></textarea>
+      <p id="preset-erro" class="aviso-auto"></p>
+      <div class="linha"><span class="espaco"></span><button value="cancelar" formnovalidate>Cancelar</button>
+        <button id="preset-salvar" class="primario" value="salvar">Salvar</button></div>
+    </form>
+  </dialog>
   <dialog id="dlg-log"><pre id="log"></pre><form method="dialog"><button>Fechar</button></form></dialog>
   <div id="aviso" hidden></div>
   <script src="/app.js"></script>

@@ -208,6 +208,44 @@ class Banco:
             self.con.execute("UPDATE cortes SET status = 'falhou', dia = NULL WHERE id = ? AND falhas >= ?",
                              (corte_id, MAX_FALHAS))
 
+    def com_falha(self) -> tuple[list[dict], list[dict]]:
+        """(vídeos, cortes) que falharam: fora da fila (bloqueado/falhou) ou esperando pra tentar de novo."""
+        videos = [self._video(l) for l in self.con.execute(
+            "SELECT * FROM videos WHERE status = 'bloqueado' OR (status = 'novo' AND (falhas > 0 OR "
+            "proxima_tentativa > ?)) ORDER BY proxima_tentativa DESC", (agora(),))]
+        cortes = self._cortes("status = 'falhou' OR (status = 'escolhido' AND falhas > 0)", ())
+        return videos, cortes
+
+    def reabrir_video(self, id: str) -> bool:
+        """O "Tentar de novo" do app: volta pra fila sem espera e com as falhas zeradas."""
+        with self.con:
+            return self.con.execute("UPDATE videos SET status = 'novo', falhas = 0, motivo = '', proxima_tentativa = "
+                                    "NULL WHERE id = ? AND (status = 'bloqueado' OR (status = 'novo' AND "
+                                    "(falhas > 0 OR proxima_tentativa IS NOT NULL)))", (id,)).rowcount > 0
+
+    def reabrir_corte(self, corte_id: int) -> bool:
+        """Corte que desistiu volta pra reserva (disputa a vaga de novo); o que está esperando tenta na próxima."""
+        with self.con:
+            return self.con.execute(
+                "UPDATE cortes SET falhas = 0, motivo = NULL, proxima_tentativa = NULL, status = CASE status WHEN "
+                "'falhou' THEN 'reserva' ELSE status END WHERE id = ? AND status IN ('falhou', 'escolhido')",
+                (corte_id,)).rowcount > 0
+
+    def contar(self, preset: str | None = None) -> dict:
+        """Quantos vídeos e cortes em cada situação (pra fila por etapa do app). preset None = todos."""
+        filtro, args = ("AND preset = ?", (preset,)) if preset else ("", ())
+        out = {}
+        for status, n in self.con.execute(f"SELECT status, COUNT(*) FROM videos WHERE 1=1 {filtro} GROUP BY status",
+                                          args):
+            out[f"videos_{status}"] = n
+        out["videos_esperando"] = self.con.execute(
+            f"SELECT COUNT(*) FROM videos WHERE status = 'novo' AND proxima_tentativa > ? {filtro}",
+            (agora(), *args)).fetchone()[0]
+        onde = "video_id IN (SELECT id FROM videos WHERE preset = ?)" if preset else "1=1"
+        for status, n in self.con.execute(f"SELECT status, COUNT(*) FROM cortes WHERE {onde} GROUP BY status", args):
+            out[f"cortes_{status}"] = n
+        return out
+
     def descartar(self, corte_id: int) -> None:
         """Libera a vaga do dia pra outro corte; o trecho continua contando como usado e nunca volta."""
         with self.con:

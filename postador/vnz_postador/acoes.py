@@ -68,6 +68,18 @@ def pode_tentar(falhas: dict, video: Path, rede: str, agora: datetime) -> bool:
     return not f or f["tentativas"] < MAX_FALHAS and datetime.fromisoformat(f["proxima"]) <= agora
 
 
+def liberar_falha(chave_corte: str, rede: str | None = None) -> bool:
+    """O "Tentar de novo" do app: zera a espera e as tentativas dessa rede (ou de todas) desse corte. A próxima
+    postagem automática já tenta. Chame com a trava da postagem."""
+    falhas = ler_falhas()
+    redes = falhas.get(chave_corte, {})
+    tirou = bool(redes.pop(rede, None)) if rede else bool(falhas.pop(chave_corte, None))
+    if tirou:
+        _arq_falhas().write_text(json.dumps({k: v for k, v in falhas.items() if v}, ensure_ascii=False, indent=2),
+                                 encoding="utf-8")
+    return tirou
+
+
 def conta_chave(conta: str) -> str:
     """Como a conta entra na conta dos limites: o mesmo texto (sem diferença de maiúscula) = a mesma conta."""
     return (conta or "").strip().lower()

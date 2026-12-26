@@ -50,7 +50,8 @@ BUSCAR → ESCOLHER → EDITAR → POSTAR. Num config novo ele já vem em **Auto
 pro Buffer). Pra rodar todo dia:
 
 1. No app, aba **Automático**: confira o modo. Quer ver cada corte antes de postar? Ligue a aprovação ali (ou ponha
-   `auto_publish: off` no preset), e o corte espera você aprovar.
+   `auto_publish: off` no preset), e o corte espera você aprovar. Com vários presets, a aprovação é de cada um: na
+   coluna Revisão da fila ou na aba **Presets**.
 2. Na raiz do repo, agende no Windows (uma vez só):
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1                # uma volta a cada 30 min
@@ -65,6 +66,15 @@ pro Buffer). Pra rodar todo dia:
 
 Volta sem nada novo leva segundos; com cortes pra montar, de 10 a 30 min. Precisa do PC ligado e com você logado; se estava desligado na hora, ela roda quando
 ligar. Depois de agendado no Buffer, o post sai mesmo com o PC desligado. Voltar pra **Manual** faz a rodada parar.
+
+No app:
+- Aba **Presets**: todos os presets (até os desligados e os com erro), com botões pra ligar/desligar e ligar a
+  revisão, um editor do arquivo (conferido antes de gravar: com erro, nada muda) e Criar preset (nasce desligado, a
+  partir do modelo comentado).
+- Aba **Automático**: a fila por etapa de cada preset (na fila, na reserva, pra montar hoje, esperando você,
+  esperando horário, agendados, e como foi a última busca, escolha e montagem), os cortes esperando aprovação
+  (filtro por preset) e o painel de falhas: vídeo, montagem ou envio que falhou, com o erro e o botão **Tentar de
+  novo**, que zera a espera e as tentativas.
 
 Pelo terminal, na raiz do repo:
 

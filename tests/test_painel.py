@@ -1,0 +1,180 @@
+"""Etapa 8 no app: tela de presets, fila por etapa, aprovação por preset e painel de falhas. Rotas chamadas direto,
+com pasta, banco, config e presets de mentira; nada fala com o Buffer."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+from unittest import mock
+
+from fastapi import HTTPException
+
+from clipper import banco, config, eventos, presets
+
+sys.path.insert(0, str(config.RAIZ / "app" / "backend"))
+import main  # noqa: E402
+
+HOJE = date.today().isoformat()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.raiz = Path(tmp.name)
+        self.pasta = self.raiz / "Videos"
+        self.pasta.mkdir()
+        self.presets = self.raiz / "presets"
+        self.presets.mkdir()
+        for p in (mock.patch.dict(os.environ, {"PASTA_CORTES": str(self.pasta)}),
+                  mock.patch.object(banco, "ARQUIVO", self.raiz / "t.db"),
+                  mock.patch.object(config, "ARQUIVO", self.raiz / "config.yaml"),
+                  mock.patch.object(eventos, "PASTA", self.raiz / "logs"),
+                  mock.patch.object(main.acoes, "TRAVA", self.raiz / "postagem.lock")):
+            p.start()
+            self.addCleanup(p.stop)
+        config.ARQUIVO.write_text("modo: automatico\n", encoding="utf-8")
+
+    def preset(self, arquivo, texto):
+        (self.presets / arquivo).write_text(texto, encoding="utf-8")
+
+
+class TestPresets(Base):
+    def test_lista_todos_ate_desligado_e_quebrado(self):
+        self.preset("lives.yaml", "nome: lives\nfontes:\n  canais: [https://www.youtube.com/@a]\n")
+        self.preset("memes.yaml", "nome: memes\nativo: off\ntratamento: curto\npublicacao:\n  auto_publish: off\n")
+        self.preset("ruim.yaml", "tratamento: medio\n")
+        ps = {p["arquivo"]: p for p in main.listar_presets()["presets"]}
+        self.assertEqual((ps["lives.yaml"]["ativo"], ps["lives.yaml"]["fontes"]["canais"]), (True, 1))
+        self.assertEqual((ps["memes.yaml"]["ativo"], ps["memes.yaml"]["auto_publish"]), (False, False))
+        self.assertIn("tratamento", ps["ruim.yaml"]["erro"])
+
+    def test_ligar_e_revisao_mudam_so_a_linha_e_mantem_os_comentarios(self):
+        self.preset("memes.yaml", "# meu preset\nnome: memes\nativo: off   # ligue depois\npublicacao:\n"
+                                  "  auto_publish: on\n")
+        main.mudar_preset("memes.yaml", main.ChavesPreset(ativo=True, auto_publish=False))
+        texto = (self.presets / "memes.yaml").read_text(encoding="utf-8")
+        self.assertIn("ativo: on   # ligue depois", texto)
+        self.assertIn("# meu preset", texto)
+        p = presets.ler(self.presets / "memes.yaml")
+        self.assertEqual((p["ativo"], p["publicacao"]["auto_publish"]), (True, False))
+        self.assertTrue(config.ler_todos()[0]["modo_aprovacao"])           # vale na rodada: o corte espera aprovação
+
+    def test_aprovacao_de_um_preset_nao_mexe_no_outro(self):
+        self.preset("a.yaml", "nome: a\n")
+        self.preset("b.yaml", "nome: b\n")
+        main.mudar_preset("a.yaml", main.ChavesPreset(auto_publish=False))
+        cfgs = {c["preset"]: c["modo_aprovacao"] for c in config.ler_todos()}
+        self.assertEqual(cfgs, {"a": True, "b": False})
+
+    def test_ligar_um_com_nome_repetido_nao_grava(self):
+        self.preset("a.yaml", "nome: igual\n")
+        self.preset("b.yaml", "nome: igual\nativo: off\n")
+        with self.assertRaisesRegex(config.ErroConfig, "mesmo nome"):
+            main.mudar_preset("b.yaml", main.ChavesPreset(ativo=True))
+        self.assertIn("ativo: off", (self.presets / "b.yaml").read_text(encoding="utf-8"))
+
+    def test_editor_confere_antes_de_gravar(self):
+        self.preset("a.yaml", "nome: a\n")
+        with self.assertRaises(config.ErroConfig):
+            main.salvar_preset("a.yaml", main.TextoPreset(texto="nome: a\nescolha:\n  cortes_por_dia: 99\n"))
+        self.assertEqual((self.presets / "a.yaml").read_text(encoding="utf-8"), "nome: a\n")
+        main.salvar_preset("a.yaml", main.TextoPreset(texto="nome: a\nescolha:\n  cortes_por_dia: 5\n"))
+        self.assertEqual(main.ver_preset("a.yaml")["texto"], "nome: a\nescolha:\n  cortes_por_dia: 5\n")
+
+    def test_criar_nasce_desligado_a_partir_do_modelo(self):
+        r = main.criar_preset(main.PedidoPreset(nome="Memes do Dia"))
+        self.assertEqual(r["arquivo"], "memes-do-dia.yaml")
+        p = presets.ler(self.presets / "memes-do-dia.yaml")
+        self.assertEqual((p["nome"], p["ativo"]), ("Memes do Dia", False))
+        with self.assertRaises(HTTPException):
+            main.criar_preset(main.PedidoPreset(nome="memes do dia"))
+
+    def test_nome_de_arquivo_nao_sai_da_pasta(self):
+        for ruim in ("../config.yaml", "..\\x.yaml", "a/b.yaml", "C:x.yaml", "x.txt"):
+            with self.subTest(ruim), self.assertRaises(config.ErroConfig):
+                main.ver_preset(ruim)
+
+
+class TestFila(Base):
+    def setUp(self):
+        super().setUp()
+        self.preset("lives.yaml", "nome: lives\n")
+        self.preset("memes.yaml", "nome: memes\n")
+        self.b = banco.Banco()
+        self.addCleanup(self.b.fechar)
+
+    def video(self, id, preset):
+        self.b.salvar_lista([{"id": id, "tipo": "video", "url": f"https://y/watch?v={id}", "titulo": id, "views": 1,
+                              "duracao": 900, "publicado": "2026-12-12"}], preset)
+
+    def corte(self, vid, titulo, aprovacao):
+        c = self.b.guardar_momentos(vid, [{"inicio": len(titulo) * 100, "fim": len(titulo) * 100 + 30, "nota": 90,
+                                           "titulo": titulo}])[0]
+        self.b.escolher(c["id"], HOJE, "novo")
+        nome = f"{HOJE}/{titulo}.mp4"
+        self.b.pronto(c["id"], nome)
+        mp4 = self.pasta / nome
+        mp4.parent.mkdir(exist_ok=True)
+        mp4.write_bytes(b"x")
+        mp4.with_suffix(".json").write_text(json.dumps({"id": c["id"], "aprovacao": aprovacao, "preset": "lives"}),
+                                            encoding="utf-8")
+        return c
+
+    def test_conta_cada_etapa_por_preset(self):
+        self.video("a", "lives")
+        self.video("b", "lives")
+        self.video("c", "memes")
+        self.b.falhou("b", "erro")                                 # espera pra tentar de novo
+        self.b.processado("a", "pasta")
+        self.b.guardar_momentos("a", [{"inicio": 10, "fim": 40, "nota": 90, "titulo": "reserva"}])
+        self.corte("a", "pendente1", "pendente")
+        self.corte("a", "aprovado12", "aprovado")
+        eventos.registrar("buscar", "lives", False, "sem internet")
+        fila = {l["preset"]: l for l in main.ver_fila()["fila"]}
+        l = fila["lives"]
+        self.assertEqual((l["buscar"]["na_fila"], l["buscar"]["esperando"]), (0, 1))
+        self.assertEqual(l["escolher"]["reserva"], 1)
+        self.assertEqual((l["aprovar"]["esperando"], l["postar"]["esperando"]), (1, 1))
+        self.assertEqual(l["ultimo"]["buscar"]["msg"], "sem internet")
+        self.assertEqual(fila["memes"]["buscar"]["na_fila"], 1)
+
+    def test_falhas_de_cada_etapa_e_tentar_de_novo(self):
+        self.video("v", "lives")
+        for _ in range(3):
+            self.b.falhou("v", "vídeo privado")                   # na 3ª sai da fila
+        self.video("w", "lives")
+        self.b.processado("w", "pasta")
+        c = self.b.guardar_momentos("w", [{"inicio": 10, "fim": 40, "nota": 90, "titulo": "X"}])[0]
+        self.b.escolher(c["id"], HOJE, "novo")
+        for _ in range(3):
+            self.b.corte_falhou(c["id"], "ffmpeg quebrou")
+        (self.pasta / "postagem_falhas.json").write_text(json.dumps(
+            {f"{HOJE}/01 - Y.mp4": {"tiktok": {"tentativas": 5, "proxima": "2026-12-26T10:00", "erro": "401"}}}),
+            encoding="utf-8")
+        falhas = {(f["tipo"], f["id"]): f for f in main.ver_fila()["falhas"]}
+        self.assertTrue(falhas[("video", "v")]["desistiu"])
+        self.assertEqual(falhas[("corte", str(c["id"]))]["erro"], "ffmpeg quebrou")
+        self.assertTrue(falhas[("envio", f"{HOJE}/01 - Y.mp4")]["desistiu"])
+
+        main.tentar_de_novo(main.PedidoTentar(tipo="video", id="v"))
+        main.tentar_de_novo(main.PedidoTentar(tipo="corte", id=str(c["id"])))
+        main.tentar_de_novo(main.PedidoTentar(tipo="envio", id=f"{HOJE}/01 - Y.mp4", rede="tiktok"))
+        self.assertEqual(main.ver_fila()["falhas"], [])
+        self.assertEqual(self.b.video("v")["status"], "novo")
+        self.assertEqual([x["titulo"] for x in self.b.cortes("reserva")], ["X"])     # volta a disputar a vaga
+        self.assertEqual(main.acoes.ler_falhas(), {})
+        with self.assertRaises(HTTPException):
+            main.tentar_de_novo(main.PedidoTentar(tipo="video", id="v"))
+
+
+    def test_com_um_preset_so_os_videos_sem_dono_contam_pra_ele(self):
+        (self.presets / "memes.yaml").unlink()
+        self.video("velho", "")
+        self.assertEqual(main.ver_fila()["fila"][0]["buscar"]["na_fila"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

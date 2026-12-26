@@ -14,6 +14,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
   margin: 0; background: var(--fundo); color: var(--texto);
   font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
@@ -114,6 +115,26 @@ h3.sub { margin: 16px 0 8px; }
 .fila-item { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; background: var(--painel2); border-radius: 8px; margin-bottom: 6px; }
 .fila-item b { font-size: 13px; }
 .aviso-auto { color: #ff7b7b; }
+.grade-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.preset { background: var(--painel); border: 1px solid var(--borda); border-radius: var(--raio); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.preset.desligado { opacity: .7; }
+.preset.quebrado { border-color: #7a2a2a; }
+.preset .topo { display: flex; align-items: center; gap: 8px; }
+.preset .topo b { font-size: 15px; }
+.preset small { color: var(--fraco); }
+.preset .acoes { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dlg-preset { width: min(900px, 94vw); background: var(--painel); color: var(--texto); border: 1px solid var(--borda); border-radius: var(--raio); }
+.dlg-preset textarea { font: 13px/1.5 Consolas, "Cascadia Mono", monospace; margin-top: 10px; }
+.fila-etapas { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fila-etapas th { text-align: left; color: var(--fraco); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--borda); }
+.fila-etapas td { padding: 8px; border-bottom: 1px solid var(--borda); vertical-align: top; }
+.fila-etapas .n { font-size: 18px; font-weight: 700; }
+.fila-etapas small { color: var(--fraco); display: block; }
+.ponto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: 6px; background: var(--fraco); }
+.ponto.ok { background: var(--verde); }
+.ponto.ruim { background: #ff7b7b; }
+.falha { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; background: var(--painel2); border-radius: 8px; margin-bottom: 6px; }
+.falha .erro { color: #ff9b9b; font-size: 12px; flex-basis: 100%; }
 .alertas .linha { display: flex; align-items: center; gap: 10px; }
 .alerta { padding: 8px 10px; border-radius: 8px; margin-bottom: 6px; background: var(--painel2); border-left: 3px solid #ff7b7b; }
 .alerta.info { border-left-color: var(--fraco); }

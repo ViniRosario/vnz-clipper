@@ -30,7 +30,7 @@ const dur = (s) => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m =
 const mil = (n) => (n == null ? "?" : n >= 1e6 ? (n / 1e6).toFixed(1) + " mi" : n >= 1e3 ? Math.round(n / 1e3) + " mil" : n);
 
 // ------------------------------------------------------------------ abas
-const carregar = { automatico: carregarModo, cortes: carregarCortes, postagens: () => { carregarAuto(); carregarPostagens(); }, historico: carregarHistorico };
+const carregar = { automatico: carregarModo, presets: carregarPresets, cortes: carregarCortes, postagens: () => { carregarAuto(); carregarPostagens(); }, historico: carregarHistorico };
 $("#abas").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-aba]");
   if (!b) return;
@@ -236,6 +236,7 @@ const linkSeguro = (u) => (/^https?:\/\//.test(u || "") ? esc(u) : "#");
 // de onde veio um corte do modo automático e por que foi escolhido
 const origemCorte = (f) => (f.id ? `
         <div class="redes"><span class="nota">${esc(f.nota)}</span>
+          ${f.preset ? `<span class="selo">${esc(f.preset)}</span>` : ""}
           <span class="selo">${f.origem === "novo" ? "vídeo novo" : "acervo"}</span>
           <a class="selo" href="${linkSeguro(f.fonte)}" target="_blank" rel="noopener">${esc(f.inicio)} no original ↗</a></div>
         <p class="porque">${esc(f.porque)}</p>` : "");
@@ -339,6 +340,8 @@ async function carregarModo({ cartoes = true } = {}) {
     b.setAttribute("aria-pressed", b.dataset.modo === a.modo);
   });
   $("#aprovacao").checked = a.modo_aprovacao;
+  // com mais de um preset, a aprovação é de cada um (na fila abaixo e na aba Presets)
+  $("#aprovacao").closest("label").hidden = a.presets.length > 1;
   $("#aprovacao").closest("label").classList.toggle("ligado", a.modo_aprovacao);
   $("#rodar-agora").disabled = a.rodando;
   $("#rodar-agora").textContent = a.rodando ? "Rodando…" : "Rodar agora";
@@ -356,8 +359,16 @@ async function carregarModo({ cartoes = true } = {}) {
       <b>${esc(x.titulo)}</b>${x.vezes > 1 ? ` <small>(${x.vezes} vezes)</small>` : ""}<br>${esc(x.texto)}
       <br><small>${esc(x.quando.replace("T", " ").slice(0, 16))}</small></div>`).join("");
 
+  carregarFila();
+  const nomes = [...new Set(a.pendentes.map((c) => c.ficha.preset).filter(Boolean))];
+  const filtro = $("#filtro-preset");
+  const antes = filtro.value;
+  filtro.innerHTML = `<option value="">todos</option>` + nomes.map((n) => `<option>${esc(n)}</option>`).join("");
+  filtro.value = nomes.includes(antes) ? antes : "";
+  $("#filtro-preset-rotulo").hidden = nomes.length < 2;
+  PENDENTES = a.pendentes;
   const caixa = $("#lista-pendentes");
-  if (cartoes && a.pendentes.length) desenharCartoes(caixa, a.pendentes);
+  if (cartoes && a.pendentes.length) desenharPendentes();
   else if (!a.pendentes.length) caixa.innerHTML = `<p class="vazio">Nenhum corte esperando aprovação.</p>`;
 
   const item = (c, extra) => `<div class="fila-item"><span class="nota">${esc(c.nota)}</span><b>${esc(c.titulo)}</b>
@@ -374,6 +385,132 @@ async function carregarModo({ cartoes = true } = {}) {
 $("#alertas-vistos").addEventListener("click", async () => {
   try { await api("POST", "/api/alertas/resolver"); } catch (e) { aviso(e.message, true); }
   carregarModo({ cartoes: false });
+});
+
+let PENDENTES = [];
+function desenharPendentes() {
+  const f = $("#filtro-preset").value;
+  const lista = PENDENTES.filter((c) => !f || c.ficha.preset === f);
+  if (lista.length) desenharCartoes($("#lista-pendentes"), lista);
+  else $("#lista-pendentes").innerHTML = `<p class="vazio">Nenhum corte desse preset esperando aprovação.</p>`;
+}
+$("#filtro-preset").addEventListener("change", desenharPendentes);
+
+// ------------------------------------------------------------------ fila por etapa e falhas
+const quandoBR = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)} ${iso.slice(11, 16)}` : "");
+let APROVACAO = {};     // preset -> auto_publish, pra chave de cada linha da fila
+
+async function carregarFila() {
+  let r, ps;
+  try { [r, ps] = await Promise.all([api("GET", "/api/fila"), api("GET", "/api/presets")]); } catch (e) { return; }
+  APROVACAO = Object.fromEntries(ps.presets.map((p) => [p.nome, p]));
+  const ponto = (ev) => (ev ? `<span class="ponto ${ev.ok ? "ok" : "ruim"}" title="${esc(quandoBR(ev.quando) + (ev.ok ? " deu certo" : " falhou: " + ev.msg))}"></span>` : "");
+  const extra = (n, txt) => (n ? `<small>${n} ${txt}</small>` : "");
+  $("#tabela-fila").innerHTML = `<tr><th>Preset</th><th>Buscar</th><th>Escolher</th><th>Editar</th><th>Aprovar</th><th>Postar</th><th>Revisão</th></tr>`
+    + (r.fila.map((l) => {
+      const p = APROVACAO[l.preset] || {};
+      return `<tr><td><b>${esc(l.preset)}</b></td>
+        <td><span class="n">${l.buscar.na_fila}</span> na fila${ponto(l.ultimo.buscar)}${extra(l.buscar.esperando, "esperando nova tentativa")}${extra(l.buscar.fora, "fora da fila")}</td>
+        <td><span class="n">${l.escolher.reserva}</span> na reserva${ponto(l.ultimo.escolher)}</td>
+        <td><span class="n">${l.editar.montando}</span> pra montar hoje${ponto(l.ultimo.editar)}${extra(l.editar.desistiu, "desistiu")}</td>
+        <td><span class="n">${l.aprovar.esperando}</span> esperando você</td>
+        <td><span class="n">${l.postar.esperando}</span> esperando horário<small>${l.postar.agendados} agendado(s)</small>${extra(l.postar.com_erro, "com erro no envio")}</td>
+        <td><label class="interruptor ${p.auto_publish === false ? "ligado" : ""}" title="ligado: os cortes desse preset esperam você aprovar">
+          <input type="checkbox" class="revisao" data-arquivo="${esc(p.arquivo || "")}" ${p.auto_publish === false ? "checked" : ""} ${p.arquivo ? "" : "disabled"}>
+          <span>aprovar antes</span></label></td></tr>`;
+    }).join("") || `<tr><td colspan="7" class="vazio">Nenhum preset ligado. Ligue um na aba Presets.</td></tr>`);
+
+  $("#bloco-falhas").hidden = !r.falhas.length;
+  const ETAPA = { video: "vídeo", corte: "montagem", envio: "envio" };
+  $("#lista-falhas").innerHTML = r.falhas.map((f, i) => `<div class="falha">
+      <span class="selo">${ETAPA[f.tipo]}${f.rede ? " · " + esc(REDES[f.rede] || f.rede) : ""}</span>
+      ${f.preset ? `<span class="selo">${esc(f.preset)}</span>` : ""}
+      <b>${esc(f.titulo)}</b>${f.url ? ` <a href="${linkSeguro(f.url)}" target="_blank" rel="noopener"><small>abrir</small></a>` : ""}
+      <span class="espaco"></span>
+      <small class="vazio">${f.tentativas} tentativa(s) · ${f.desistiu ? "desistiu" : f.proxima ? "tenta de novo " + esc(quandoBR(f.proxima)) : ""}</small>
+      <button class="mini tentar" data-i="${i}">Tentar de novo</button>
+      ${f.erro ? `<span class="erro">${esc(f.erro)}</span>` : ""}</div>`).join("");
+  $("#lista-falhas").onclick = async (e) => {
+    const b = e.target.closest("button.tentar");
+    if (!b) return;
+    const f = r.falhas[+b.dataset.i];
+    try { await api("POST", "/api/falhas/tentar", { tipo: f.tipo, id: f.id, rede: f.rede || null }); aviso("Volta pra fila na próxima vez."); }
+    catch (err) { aviso(err.message, true); }
+    carregarFila();
+  };
+}
+$("#tabela-fila").addEventListener("change", async (e) => {
+  const c = e.target.closest("input.revisao");
+  if (!c) return;
+  try {
+    await api("PATCH", `/api/presets/${encodeURIComponent(c.dataset.arquivo)}`, { auto_publish: !c.checked });
+    aviso(c.checked ? "Os próximos cortes desse preset esperam você aprovar." : "Os próximos cortes desse preset já saem aprovados.");
+  } catch (err) { aviso(err.message, true); }
+  carregarFila();
+});
+
+// ------------------------------------------------------------------ presets
+async function carregarPresets() {
+  let r;
+  try { r = await api("GET", "/api/presets"); } catch (e) { aviso(e.message, true); return; }
+  const fontes = (f) => [f.canais && `${f.canais} canal(is)`, f.links && `${f.links} link(s)`, f.pastas && `${f.pastas} pasta(s)`].filter(Boolean).join(", ") || "sem fontes";
+  $("#lista-presets").innerHTML = r.presets.map((p) => p.erro ? `
+    <div class="preset quebrado" data-arquivo="${esc(p.arquivo)}">
+      <div class="topo"><b>${esc(p.nome)}</b><span class="selo">com erro</span></div>
+      <small>${esc(p.arquivo)}</small><p class="aviso-auto">${esc(p.erro)}</p>
+      <div class="acoes"><button class="mini editar">Editar</button></div></div>` : `
+    <div class="preset ${p.ativo ? "" : "desligado"}" data-arquivo="${esc(p.arquivo)}">
+      <div class="topo"><b>${esc(p.nome)}</b><span class="selo">${p.tratamento === "curto" ? "curto (memes, clipes)" : "longo (lives, podcasts)"}</span></div>
+      <small>${esc(p.arquivo)} · ${esc(fontes(p.fontes))} · ${p.cortes_por_dia} por dia · layout ${esc(p.layout)}</small>
+      ${Object.keys(p.contas).length ? `<small>Contas: ${Object.entries(p.contas).map(([r, c]) => `${esc(REDES[r] || r)} ${esc(c)}`).join(", ")}</small>` : ""}
+      <div class="acoes">
+        <label class="interruptor ${p.ativo ? "ligado" : ""}"><input type="checkbox" class="p-ativo" ${p.ativo ? "checked" : ""}><span>${p.ativo ? "ligado" : "desligado"}</span></label>
+        <label class="interruptor ${p.auto_publish ? "" : "ligado"}" title="ligado: os cortes desse preset esperam você aprovar"><input type="checkbox" class="p-revisao" ${p.auto_publish ? "" : "checked"}><span>aprovar antes de postar</span></label>
+        <span class="espaco"></span><button class="mini editar">Editar</button>
+      </div></div>`).join("") || `<p class="vazio">Nenhum preset em ${esc(r.pasta)}. Crie um acima.</p>`;
+}
+$("#lista-presets").addEventListener("change", async (e) => {
+  const card = e.target.closest(".preset");
+  const corpo = e.target.classList.contains("p-ativo") ? { ativo: e.target.checked }
+    : e.target.classList.contains("p-revisao") ? { auto_publish: !e.target.checked } : null;
+  if (!card || !corpo) return;
+  try { await api("PATCH", `/api/presets/${encodeURIComponent(card.dataset.arquivo)}`, corpo); aviso("Preset salvo."); }
+  catch (err) { aviso(err.message, true); }
+  carregarPresets();
+  carregarEstado();
+});
+let editando = "";
+$("#lista-presets").addEventListener("click", async (e) => {
+  const b = e.target.closest("button.editar");
+  if (!b) return;
+  editando = b.closest(".preset").dataset.arquivo;
+  try {
+    const p = await api("GET", `/api/presets/${encodeURIComponent(editando)}`);
+    $("#dlg-preset-titulo").textContent = p.arquivo;
+    $("#preset-texto").value = p.texto;
+    $("#preset-erro").textContent = "";
+    $("#dlg-preset").showModal();
+  } catch (err) { aviso(err.message, true); }
+});
+$("#preset-salvar").addEventListener("click", async (e) => {
+  e.preventDefault();       // só fecha se salvou: com erro o texto fica pra você corrigir
+  try {
+    await api("PUT", `/api/presets/${encodeURIComponent(editando)}`, { texto: $("#preset-texto").value });
+    $("#dlg-preset").close();
+    aviso("Preset salvo.");
+    carregarPresets();
+    carregarEstado();
+  } catch (err) { $("#preset-erro").textContent = err.message; }
+});
+$("#form-preset").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("POST", "/api/presets", { nome: $("#preset-nome").value });
+    $("#preset-nome").value = "";
+    aviso(`Criado (desligado) em presets\\${r.arquivo}. Ponha as fontes e ligue.`);
+    await carregarPresets();
+    $(`.preset[data-arquivo="${CSS.escape(r.arquivo)}"] .editar`)?.click();
+  } catch (err) { aviso(err.message, true); }
 });
 
 async function mudarModo(novo, msg) {

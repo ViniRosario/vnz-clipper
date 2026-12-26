@@ -195,14 +195,20 @@ def _abrir(banco: Banco, v: dict, log, rodar: Ytdlp) -> bool:
 
 
 def atualizar(cfg: dict, banco: Banco, hoje: date, log=print, rodar: Ytdlp = ytdlp,
-              duracao=duracao_arquivo) -> None:
+              duracao=duracao_arquivo, com_canais: bool = True) -> None:
+    """com_canais=False (volta do worker fora da hora dos canais): só links e pastas, sem listar nem abrir vídeos
+    dos canais (é o que demora e o que faz o YouTube limitar)."""
     preset = cfg.get("preset") or ""
-    videos = listar(cfg["canais"], log, rodar, cfg) if cfg.get("canais") else []
+    videos = listar(cfg["canais"], log, rodar, cfg) if cfg.get("canais") and com_canais else []
     soltos = (listar_links(cfg.get("links") or [], banco, log, rodar, cfg)
               + listar_pastas(cfg.get("pastas") or [], banco, log, duracao, cfg))
     if not videos and not soltos and not cfg.get("links") and not cfg.get("pastas") and not cfg.get("canais"):
         log("esse preset não tem nenhuma fonte (canais, links ou pastas)")
     banco.salvar_lista(videos + soltos, preset)
+    if not com_canais:
+        log("canais: fora da hora (só a cada buscar_cada_h)" + (f"; {len(soltos)} link(s)/arquivo(s) novo(s)"
+                                                                 if soltos else ""))
+        return
     log(f"{len(videos)} vídeos, lives e clipes na lista" + (f"; {len(soltos)} link(s)/arquivo(s) novo(s)" if soltos else ""))
     fechados = [v for v in novos(banco, cfg, hoje) if not v["aberto_em"]]
     fechados = [v for v in fechados if v["tipo"] not in SEMPRE_NOVO]      # esses já vieram com os detalhes

@@ -30,7 +30,8 @@ class TestApp(unittest.TestCase):
                   mock.patch.object(banco, "ARQUIVO", Path(tmp.name) / "t.db"),
                   mock.patch.object(config, "ARQUIVO", self.config),
                   mock.patch.object(main.modo_auto, "CASA", Path(tmp.name)),       # a trava da rodada
-                  mock.patch.object(main.modo_auto, "horario_agendado", lambda: "09:00"),
+                  mock.patch.object(main, "_agendamento", lambda: {"agendado_as": "09:00", "agendado_cada": 0}),
+                  mock.patch.object(main.alertas, "ARQUIVO", Path(tmp.name) / "alertas.json"),
                   mock.patch.object(main.acoes, "TRAVA", Path(tmp.name) / "postagem.lock"),
                   mock.patch.object(main.acoes, "LOGS", Path(tmp.name) / "logs"),
                   mock.patch.dict(main.AUTO)):

@@ -51,16 +51,19 @@ pro Buffer). Pra rodar todo dia:
 
 1. No app, aba **Automático**: confira o modo. Quer ver cada corte antes de postar? Ligue a aprovação ali (ou ponha
    `auto_publish: off` no preset), e o corte espera você aprovar.
-2. Na raiz do repo, agende a rodada no Windows (uma vez só):
+2. Na raiz do repo, agende no Windows (uma vez só):
    ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1                # todo dia às 09:00
-   powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1 -Hora 07:30    # outro horário
+   powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1                # uma volta a cada 30 min
+   powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1 -Minutos 60    # outro intervalo
+   powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1 -Hora 09:00    # do jeito antigo: 1 rodada por dia
    powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1 -Remover       # para de rodar sozinho
    ```
+   Cada volta (`python -m clipper.worker`) pega links e pastas novos, escolhe, monta e posta o que falta do dia; os
+   canais só a cada `buscar_cada_h` horas (6). Uma volta ainda rodando faz a próxima ser pulada.
 3. Preset em revisão: todo dia, aprove ou descarte os cortes na mesma aba. O aprovado vai pro próximo horário livre
    no Buffer.
 
-A rodada leva de 10 a 30 min e precisa do PC ligado e com você logado; se estava desligado na hora, ela roda quando
+Volta sem nada novo leva segundos; com cortes pra montar, de 10 a 30 min. Precisa do PC ligado e com você logado; se estava desligado na hora, ela roda quando
 ligar. Depois de agendado no Buffer, o post sai mesmo com o PC desligado. Voltar pra **Manual** faz a rodada parar.
 
 Pelo terminal, na raiz do repo:
@@ -109,7 +112,13 @@ O modo manual (app e skill) continua igual, e o automático nunca posta um corte
 - O que vale pra todos (modo, horários de postagem, redes) fica no `config.yaml`: o app cria na primeira mudança, ou
   `copy config.example.yaml config.yaml`. Um `config.yaml` de antes dos presets vira `presets\principal.yaml` sozinho
   (o antigo fica em `config.yaml.antes-dos-presets`).
-- O que aconteceu em cada rodada: `~\vnz-cortes\logs\auto-AAAA-MM-DD.log`.
+- O que aconteceu em cada rodada: `~\vnz-cortes\logs\auto-AAAA-MM-DD.log`. Resumo por etapa e preset (deu certo,
+  erro, quanto tempo) em `~\vnz-cortes\logs\eventos-AAAA-MM.jsonl`.
+- Alertas: etapa que falha, corte esperando aprovação, pouco espaço no disco (`espaco_minimo_gb`) e config com erro
+  aparecem na aba Automático, como notificação do Windows e, com `ALERTA_WEBHOOK` no `.env`, num webhook (Discord ou
+  Slack). O mesmo problema só avisa de novo depois de 6 h, ou quando volta depois de resolvido.
+- Limpeza (uma vez por dia): pasta de trabalho parada há 7 dias é apagada (a de corte na reserva só perde os downloads)
+  e log com mais de 30 dias também. Os cortes prontos nunca são apagados.
 - Lives com restrição de idade são puladas (o YouTube só libera com login).
 
 Testes: `app\backend\.venv\Scripts\python -m unittest discover -s tests -t .`

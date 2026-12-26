@@ -343,12 +343,18 @@ async function carregarModo({ cartoes = true } = {}) {
   $("#rodar-agora").disabled = a.rodando;
   $("#rodar-agora").textContent = a.rodando ? "Rodando…" : "Rodar agora";
   $("#modo-texto").textContent = (auto
-    ? (a.agendado_as ? `Automático: todo dia às ${a.agendado_as} o PC acha, escolhe e monta os cortes sozinho.`
+    ? (a.agendado_cada ? `Automático: a cada ${a.agendado_cada} min o PC confere as fontes, escolhe, monta e posta o que falta.`
+      : a.agendado_as ? `Automático: todo dia às ${a.agendado_as} o PC acha, escolhe e monta os cortes sozinho.`
       : "Automático, mas ainda sem horário no Windows: rode scripts\\agendar-auto.ps1 uma vez (veja o README) ou clique em Rodar agora.")
     : "Manual: você escolhe a live em Novo corte. Rodar agora faz uma rodada do automático só desta vez, sem postar.")
     + (a.modo_aprovacao ? (auto ? " Corte aprovado vai sozinho pro próximo horário livre; sem aprovar, nada é postado." : " Nada é postado sem você aprovar.")
       : (auto ? " Aprovação desligada: os próximos cortes são postados sem você assistir." : " Aprovação desligada: os próximos cortes já saem liberados pra postar."));
   $("#modo-erro").textContent = a.erro ? `⚠ ${a.erro}. Enquanto isso vale a configuração padrão.` : "";
+
+  $("#alertas").hidden = !a.alertas.length;
+  $("#lista-alertas").innerHTML = a.alertas.map((x) => `<div class="alerta ${x.nivel === "info" ? "info" : ""}">
+      <b>${esc(x.titulo)}</b>${x.vezes > 1 ? ` <small>(${x.vezes} vezes)</small>` : ""}<br>${esc(x.texto)}
+      <br><small>${esc(x.quando.replace("T", " ").slice(0, 16))}</small></div>`).join("");
 
   const caixa = $("#lista-pendentes");
   if (cartoes && a.pendentes.length) desenharCartoes(caixa, a.pendentes);
@@ -364,6 +370,11 @@ async function carregarModo({ cartoes = true } = {}) {
   $("#fila-reserva").innerHTML = a.reserva.map((c) => item(c, "")).join("")
     || `<p class="vazio">Vazia. Momento bom que sobra numa rodada fica aqui pros próximos dias.</p>`;
 }
+
+$("#alertas-vistos").addEventListener("click", async () => {
+  try { await api("POST", "/api/alertas/resolver"); } catch (e) { aviso(e.message, true); }
+  carregarModo({ cartoes: false });
+});
 
 async function mudarModo(novo, msg) {
   try { await api("PUT", "/api/automatico", novo); aviso(msg); } catch (e) { aviso(e.message, true); }

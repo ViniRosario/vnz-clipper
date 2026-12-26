@@ -9,7 +9,7 @@
 POSTAR só agenda corte aprovado, feito pelo modo automático, e só com "modo: automatico" na config.
 Rode na raiz do repo. Config em config.yaml (modelo: config.example.yaml) + o preset ativo em presets\\. Pode rodar de novo no mesmo dia: só
 completa o que falta. Log em ~/vnz-cortes/logs/auto-AAAA-MM-DD.log.
-Todo dia num horário fixo: scripts\\agendar-auto.ps1 (o Agendador do Windows chama com --agendado).
+Sozinho: scripts\\agendar-auto.ps1 agenda o clipper.worker em voltas (ou, com -Hora, esta rodada uma vez por dia).
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import csv
 import re
 import subprocess
 import sys
+import time
 import traceback
 from datetime import date, datetime
 from pathlib import Path
@@ -48,13 +49,26 @@ def rodando() -> bool:
         return True
 
 
-def horario_agendado() -> str:
-    """Hora da rodada diária no Agendador do Windows ("09:00"). "" se não foi agendada ou está desligada."""
+def _xml_tarefa() -> str:
     r = subprocess.run(["schtasks", "/query", "/tn", TAREFA, "/xml"], capture_output=True, timeout=30,
                        creationflags=subprocess.CREATE_NO_WINDOW)
     xml = r.stdout.decode("utf-8", errors="replace")
+    return xml if r.returncode == 0 and "<Enabled>false</Enabled>" not in xml else ""
+
+
+def horario_agendado(xml: str | None = None) -> str:
+    """Hora da rodada diária no Agendador do Windows ("09:00"). "" se não foi agendada, está desligada ou é a de
+    voltas (agendado_cada)."""
+    xml = _xml_tarefa() if xml is None else xml
     hora = re.search(r"<StartBoundary>[\d-]+T(\d\d:\d\d)", xml)
-    return hora.group(1) if r.returncode == 0 and hora and "<Enabled>false</Enabled>" not in xml else ""
+    return hora.group(1) if hora and not agendado_cada(xml) else ""
+
+
+def agendado_cada(xml: str | None = None) -> int:
+    """Minutos entre as voltas do worker no Agendador do Windows (PT30M, PT1H, PT1H30M). 0 se não é de voltas."""
+    xml = _xml_tarefa() if xml is None else xml
+    m = re.search(r"<Interval>PT(?:(\d+)H)?(?:(\d+)M)?</Interval>", xml)
+    return int(m.group(1) or 0) * 60 + int(m.group(2) or 0) if m and "clipper.worker" in xml else 0
 
 
 def criar_log(pasta: Path, hoje: date, tela: bool = True):
@@ -124,8 +138,9 @@ def rodada_todos(cfgs: list[dict], banco: Banco, pasta_cortes: Path, hoje: date,
         return False
 
 
-def postar(cfg: dict, log, simular: bool = False) -> bool:
-    """Agenda no Buffer os cortes do modo automático já aprovados. Devolve False se alguma rede falhou."""
+def postar(cfg: dict, log, simular: bool = False, erros_fora: list | None = None) -> bool:
+    """Agenda no Buffer os cortes do modo automático já aprovados. Devolve False se alguma rede falhou.
+    erros_fora: recebe os erros de envio (o worker põe no alerta)."""
     from vnz_postador import auto as postador
 
     erros = []
@@ -143,20 +158,31 @@ def postar(cfg: dict, log, simular: bool = False) -> bool:
         log("nenhum corte aprovado esperando postagem" if not plano and not sem_vaga else
             f"{sairam} corte(s) agendado(s) no Buffer"
             + (f"; {len(erros)} envio(s) falharam, tento de novo mais tarde (15 min, 1 h, 4 h)" if erros else ""))
+    if erros_fora is not None:
+        erros_fora.extend(erros)
     if sem_vaga:
         log(f"{len(sem_vaga)} aprovado(s) sem horário livre até daqui a {cfg['dias_a_frente']} dia(s): fica(m) pra depois")
     return not erros
 
 
-def preparar(cfg: dict, banco: Banco, pasta_cortes: Path, hoje: date, ate: str, log, ytdlp, processar, montar) -> bool:
-    """BUSCAR, ESCOLHER e EDITAR de um preset: deixa os cortes do dia dele prontos na pasta."""
+def _sem_ev(etapa: str, ok: bool, msg: str = "", segundos: float = 0.0) -> None:
+    pass
+
+
+def preparar(cfg: dict, banco: Banco, pasta_cortes: Path, hoje: date, ate: str, log, ytdlp, processar, montar,
+             ev=_sem_ev, com_canais: bool = True) -> bool:
+    """BUSCAR, ESCOLHER e EDITAR de um preset: deixa os cortes do dia dele prontos na pasta.
+    ev(etapa, ok, msg, segundos): chamado no fim de cada etapa (o worker grava o evento e alerta se falhou)."""
     preset = cfg.get("preset") or None
     log("== BUSCAR ==")
+    t0 = time.monotonic()
     try:
-        buscar.atualizar(cfg, banco, hoje, log, ytdlp)
+        buscar.atualizar(cfg, banco, hoje, log, ytdlp, com_canais=com_canais)
     except Exception as e:
         log(f"BUSCAR falhou: {e}")
+        ev("buscar", False, str(e), time.monotonic() - t0)
         return False
+    ev("buscar", True, "", time.monotonic() - t0)
     # nesta ordem: o que já foi montado não pode voltar pra reserva nem contar como corte manual
     editar.conferir(banco, pasta_cortes)
     banco.devolver_atrasados(hoje.isoformat())
@@ -170,10 +196,13 @@ def preparar(cfg: dict, banco: Banco, pasta_cortes: Path, hoje: date, ate: str, 
 
     log("== ESCOLHER ==")
     deu_certo = True
+    t0 = time.monotonic()
     try:
         escolher.escolher(cfg, banco, hoje, processar or escolher.processador(cfg, banco, pasta_cortes, log), log)
+        ev("escolher", True, "", time.monotonic() - t0)
     except Exception as e:
         log(f"ESCOLHER parou: {e}")
+        ev("escolher", False, str(e), time.monotonic() - t0)
         deu_certo = False
     do_dia = banco.do_dia(hoje.isoformat(), preset)
     log(f"{len(do_dia)} de {cfg['cortes_por_dia']} corte(s) escolhido(s) pra {hoje:%d/%m}; "
@@ -184,10 +213,14 @@ def preparar(cfg: dict, banco: Banco, pasta_cortes: Path, hoje: date, ate: str, 
         return deu_certo
 
     log("== EDITAR ==")
+    t0 = time.monotonic()
     try:
-        deu_certo &= editar.editar(cfg, banco, hoje, pasta_cortes, montar or editar.montador(log), log)
+        ok = editar.editar(cfg, banco, hoje, pasta_cortes, montar or editar.montador(log), log)
+        ev("editar", ok, "" if ok else "algum corte não saiu (detalhes no log do dia)", time.monotonic() - t0)
+        deu_certo &= ok
     except Exception as e:
         log(f"EDITAR parou: {e}")
+        ev("editar", False, str(e), time.monotonic() - t0)
         deu_certo = False
     prontos = [c for c in banco.do_dia(hoje.isoformat(), preset) if c["status"] == "pronto"]
     log(f"{len(prontos)} corte(s) de hoje pronto(s)" + ("; aprove na aba Automático do app:" if cfg["modo_aprovacao"]

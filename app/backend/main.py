@@ -34,7 +34,7 @@ from vnz_postador import acoes, auto, buffer  # noqa: E402
 from vnz_postador.corte import Corte  # noqa: E402
 
 import escolha_ia  # noqa: E402
-from clipper import auto as modo_auto, config, presets  # noqa: E402
+from clipper import alertas, auto as modo_auto, config, presets  # noqa: E402
 from clipper.banco import Banco  # noqa: E402
 from tarefas import TAREFAS, VNZ_CMD, ErroSkill, Tarefa, enfileirar, rodar_comando, rodar_skill  # noqa: E402
 
@@ -487,6 +487,19 @@ def _situacao(c: dict, reg: dict) -> str:
     return "esperando aprovação" if Corte(pasta() / c["arquivo"]).pendente else "aprovado"
 
 
+def _agendamento() -> dict:
+    xml = modo_auto._xml_tarefa()
+    return {"agendado_as": modo_auto.horario_agendado(xml), "agendado_cada": modo_auto.agendado_cada(xml)}
+
+
+@app.post("/api/alertas/resolver")
+def resolver_alertas():
+    """O botão "Já vi" do app: some com os alertas abertos (se o problema continuar, a próxima volta avisa de novo)."""
+    for a in alertas.abertos():
+        alertas.resolver(a["chave"])
+    return {"ok": True}
+
+
 @app.get("/api/automatico")
 def ver_automatico():
     cfg, erro = _config()
@@ -503,7 +516,8 @@ def ver_automatico():
 
     return {"modo": cfg["modo"], "preset": cfg["preset"], "modo_aprovacao": cfg["modo_aprovacao"],
             "cortes_por_dia": cfg["cortes_por_dia"],
-            "erro": erro, "rodando": _rodada_em_andamento(), "agendado_as": modo_auto.horario_agendado(),
+            "erro": erro, "rodando": _rodada_em_andamento(), **_agendamento(),
+            "alertas": alertas.abertos()[:20],
             "pendentes": [_corte(mp4, reg) for mp4 in _pendentes(reg)],
             "hoje": [{**item(c), "situacao": _situacao(c, reg)} for c in hoje],
             "reserva": [item(c) for c in reserva]}

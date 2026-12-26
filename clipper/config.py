@@ -31,9 +31,15 @@ GLOBAL = {
     "validade_dias": 5,
     "postagem_automatica": False,
     "carencia_min": 30,
+    "volta_min": 30,
+    "buscar_cada_h": 6,
+    "limpar_trabalho_dias": 7,
+    "limpar_logs_dias": 30,
+    "espaco_minimo_gb": 5,
 }
 LIMITES = {"posts_por_dia": (1, 10), "intervalo_h": (0, 12), "variacao_min": (0, 60), "dias_a_frente": (0, 6),
-           "validade_dias": (1, 30), "carencia_min": (0, 1440)}
+           "validade_dias": (1, 30), "carencia_min": (0, 1440), "volta_min": (10, 720), "buscar_cada_h": (1, 48),
+           "limpar_trabalho_dias": (1, 90), "limpar_logs_dias": (7, 365), "espaco_minimo_gb": (0, 500)}
 MODOS = ("manual", "automatico")
 REDES = ("tiktok", "instagram", "youtube")
 PRESET_MIGRADO = "principal"                # nome do preset criado com o que o config.yaml antigo tinha

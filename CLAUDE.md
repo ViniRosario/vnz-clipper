@@ -24,6 +24,9 @@
 - Vários presets podem ficar ativos: `config.ler_todos()` dá uma config por preset e a rodada passa por todos.
   Cada vídeo do banco é de um preset (coluna `preset`).
 - Banco do automático em `~\vnz-cortes\clipper.db`, fora do OneDrive de propósito. Logs em `~\vnz-cortes\logs`.
+- Operação contínua: o Agendador chama `clipper.worker` a cada `volta_min`; cada etapa chama `ev(...)` (evento em
+  `logs\eventos-AAAA-MM.jsonl` e, se falhou, `alertas.alertar`). Alerta nunca pode derrubar a volta. A limpeza só
+  apaga `~\vnz-cortes\trabalho` e logs, nunca a PASTA_CORTES. Testes não podem mostrar notificação nem chamar webhook.
 - Testes (na raiz): `app\backend\.venv\Scripts\python -X utf8 -m unittest discover -s tests -t .`. Nenhum teste pode falar
   com o Buffer: use redes de mentira, como em `tests/test_postagem.py`.
 - Segredos só no `.env` (modelo em `.env.example`). Repo público: nunca commitar tokens.

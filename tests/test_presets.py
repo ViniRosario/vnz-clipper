@@ -1,0 +1,109 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from clipper import config, presets
+
+EXEMPLOS = config.RAIZ / "presets" / "exemplos"
+
+
+class TestPresets(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.config = Path(self._tmp.name) / "config.yaml"
+        self.pasta = Path(self._tmp.name) / "presets"
+        self.pasta.mkdir()
+
+    def preset(self, nome, texto):
+        arq = self.pasta / f"{nome}.yaml"
+        arq.write_text(texto, encoding="utf-8")
+        return arq
+
+    def test_modelo_do_repo_e_igual_ao_padrao(self):
+        self.assertEqual(presets.ler(EXEMPLOS / "modelo.yaml"), {**presets.PADRAO, "nome": "modelo"})
+
+    def test_exemplos_do_repo_sao_validos(self):
+        for arq in EXEMPLOS.glob("*.yaml"):
+            with self.subTest(arq.name):
+                presets.ler(arq)
+
+    def test_codigo_nao_tem_canal_de_ninguem_no_padrao(self):
+        self.assertEqual(presets.PADRAO["fontes"]["canais"], [])
+
+    def test_o_preset_ativo_entra_na_config_com_os_nomes_de_sempre(self):
+        self.preset("podcasts", "fontes:\n  canais:\n    - https://www.youtube.com/@pod\nescolha:\n  cortes_por_dia: 5\n"
+                                "publicacao:\n  auto_publish: on\n")
+        c = config.ler(self.config)
+        self.assertEqual((c["preset"], c["canais"], c["cortes_por_dia"], c["novos_por_dia"], c["modo_aprovacao"]),
+                         ("podcasts", ["https://www.youtube.com/@pod"], 5, 2, False))
+
+    def test_nome_no_arquivo_vale_mais_que_o_nome_do_arquivo(self):
+        self.preset("x", "nome: Memes BR\n")
+        self.assertEqual(config.ler(self.config)["preset"], "Memes BR")
+
+    def test_preset_desligado_fica_de_fora(self):
+        self.preset("a", "ativo: off\n")
+        self.preset("b", "")
+        self.assertEqual(config.ler(self.config)["preset"], "b")
+
+    def test_dois_ativos_ainda_nao_pode_e_diz_quais(self):
+        self.preset("a", "")
+        self.preset("b", "")
+        with self.assertRaisesRegex(config.ErroConfig, "a.yaml, b.yaml"):
+            config.ler(self.config)
+
+    def test_chave_errada_diz_em_que_secao(self):
+        self.preset("a", "escolha:\n  cortes_por_dai: 2\n")
+        with self.assertRaisesRegex(config.ErroConfig, "em escolha, não conheço cortes_por_dai"):
+            config.ler(self.config)
+        self.preset("a", "estilo: bonito\n")
+        with self.assertRaisesRegex(config.ErroConfig, "não conheço estilo"):
+            config.ler(self.config)
+
+    def test_valores_errados_dizem_qual_chave(self):
+        for texto, chave in (("escolha:\n  nota_minima: alta\n", "nota_minima"),
+                             ("escolha:\n  cortes_por_dia: 1\n  novos_por_dia: 2\n", "novos_por_dia"),
+                             ("publicacao:\n  auto_publish: talvez\n", "auto_publish"),
+                             ("tratamento: magico\n", "tratamento"),
+                             ("fontes:\n  canais: [youtube]\n", "canais"),
+                             ("escolha: 3\n", "escolha")):
+            with self.subTest(chave):
+                self.preset("a", texto)
+                with self.assertRaisesRegex(config.ErroConfig, chave):
+                    config.ler(self.config)
+
+    def test_mudar_aprovacao_vai_pro_preset_e_mantem_comentarios(self):
+        arq = self.preset("a", "# meu nicho\nescolha:\n  cortes_por_dia: 2   # pouco\n")
+        c = config.mudar({"modo_aprovacao": False, "modo": "automatico"}, self.config)
+        self.assertEqual((c["modo_aprovacao"], c["modo"], c["cortes_por_dia"]), (False, "automatico", 2))
+        self.assertEqual(arq.read_text(encoding="utf-8"),
+                         "# meu nicho\nescolha:\n  cortes_por_dia: 2   # pouco\n\npublicacao:\n  auto_publish: on\n")
+
+    def test_mudar_chave_que_falta_entra_na_secao_que_ja_existe(self):
+        arq = self.preset("a", "escolha:\n  cortes_por_dia: 2\n")
+        config.mudar({"nota_minima": 70}, self.config)
+        self.assertEqual(arq.read_text(encoding="utf-8"), "escolha:\n  nota_minima: 70\n  cortes_por_dia: 2\n")
+
+    def test_mudar_canais_troca_a_lista_inteira(self):
+        arq = self.preset("a", "fontes:\n  canais:   # meus\n    - https://a\n    - https://b\nescolha: {}\n")
+        config.mudar({"canais": ["https://c"]}, self.config)
+        self.assertEqual(arq.read_text(encoding="utf-8"), "fontes:\n  canais:   # meus\n    - https://c\nescolha: {}\n")
+
+    def test_mudar_com_valor_errado_nao_estraga_nenhum_arquivo(self):
+        arq = self.preset("a", "escolha:\n  cortes_por_dia: 2\n")
+        with self.assertRaisesRegex(config.ErroConfig, "cortes_por_dia"):
+            config.mudar({"cortes_por_dia": 99, "modo": "automatico"}, self.config)
+        self.assertEqual(arq.read_text(encoding="utf-8"), "escolha:\n  cortes_por_dia: 2\n")
+        self.assertFalse(self.config.exists())
+
+    def test_criar_parte_do_modelo_comentado(self):
+        p = presets.criar(self.pasta / "memes.yaml", {"tema": "humor: br", "modo_aprovacao": True})
+        texto = (self.pasta / "memes.yaml").read_text(encoding="utf-8")
+        self.assertEqual((p["nome"], p["escolha"]["tema"], p["publicacao"]["auto_publish"]), ("memes", "humor: br", False))
+        self.assertTrue(texto.startswith("# Preset memes"))
+        self.assertIn("# no mesmo dia, no máximo N cortes do mesmo vídeo", texto)
+
+
+if __name__ == "__main__":
+    unittest.main()

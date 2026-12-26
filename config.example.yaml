@@ -1,32 +1,11 @@
-# Config do modo automático (python -m clipper.auto). Copie para config.yaml e mude o que quiser.
+# Config geral do VNZ Clipper (vale pra todos os presets). Copie para config.yaml e mude o que quiser.
 # Sem o config.yaml vale exatamente o que está aqui. Segredos (chaves, tokens) NUNCA aqui: só no .env.
+# De onde vêm os vídeos, quantos cortes por dia e se o corte espera aprovação ficam no preset de cada nicho:
+# pasta presets\ (modelo comentado em presets\exemplos\modelo.yaml).
 
 # manual: só roda quando você manda. automatico: a rodada do dia roda sozinha no horário agendado.
 # Dá pra trocar no app, na aba Automático.
 modo: manual
-
-# Onde buscar
-canais:
-  - https://www.youtube.com/@LOUDCoringa
-  - https://www.twitch.tv/coringa       # a Twitch dele não guarda lives: daqui saem só os clipes mais vistos
-
-# Palavras que ganham prioridade no acervo, separadas por vírgula (ex.: "gta 6, gta vi"). Vazio = qualquer assunto.
-tema: ""
-
-# Quanto por dia
-cortes_por_dia: 3
-novos_por_dia: 2          # o resto vem do acervo; se não tiver novo bom, o acervo completa
-nota_minima: 85           # sem momento bom o bastante, saem menos cortes
-max_por_video: 2          # no mesmo dia, no máximo N cortes do mesmo vídeo
-
-# Busca
-dias_novo: 7              # publicado há até N dias conta como "novo"
-videos_por_rodada: 4      # no máximo N vídeos transcritos por rodada (é a parte demorada)
-acervo_abrir: 15          # a cada rodada, abre os detalhes (likes, heatmap) de mais N vídeos antigos
-picos_por_live: 12        # em live longa, só transcreve os N picos (2 min e meio cada)
-
-# on = o corte automático espera você aprovar antes de poder ser postado. off = já sai aprovado.
-modo_aprovacao: on
 
 # Postagem pelo Buffer: no modo automático, o corte aprovado vai sozinho pro próximo horário livre.
 # Dá pra mudar no app, na aba Postagens.

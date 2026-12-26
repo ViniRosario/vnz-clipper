@@ -1,0 +1,26 @@
+# Exemplo: cortes das lives e vídeos do LOUD Coringa (o primeiro nicho do canal).
+# Pra usar: copie pra presets\lives-coringa.yaml.
+# A permissão de cortes dele ainda não foi confirmada: por isso fica em modo revisão (auto_publish: off).
+
+nome: lives-coringa
+ativo: on
+tratamento: longo
+
+fontes:
+  canais:
+    - https://www.youtube.com/@LOUDCoringa
+    - https://www.twitch.tv/coringa       # a Twitch dele não guarda lives: daqui saem só os clipes mais vistos
+
+escolha:
+  tema: ""
+  cortes_por_dia: 3
+  novos_por_dia: 2
+  nota_minima: 85
+  max_por_video: 2
+  dias_novo: 7
+  videos_por_rodada: 4
+  acervo_abrir: 15
+  picos_por_live: 12
+
+publicacao:
+  auto_publish: off

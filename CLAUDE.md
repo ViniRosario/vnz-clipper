@@ -9,8 +9,12 @@
 - O `.json` é a ficha do corte (fonte, trecho, nota, legenda, aprovação). É gravado antes do `.txt`, porque o `.txt` avisa
   que o corte está pronto. Corte com ficha `pendente` nunca pode ser postado sozinho.
 - Cada rede no postador tem `postar(corte, agendar_para=None) -> str`. Mantenha essa interface.
-- Config única em `config.yaml` (fora do Git; modelo e explicação em `config.example.yaml`), lida por `clipper/config.py`.
-  Chave nova entra no `PADRAO` e no modelo: um teste confere se são iguais.
+- Config em dois níveis, lida por `clipper/config.py` (`config.ler()` devolve tudo junto, com os nomes de sempre):
+  `config.yaml` (global: modo e postagem; fora do Git; modelo em `config.example.yaml`) e um preset por nicho em
+  `presets/NOME.yaml` (fontes, escolha, aprovação; fora do Git; modelo em `presets/exemplos/modelo.yaml`, validado por
+  `clipper/presets.py`). Chave global nova entra no `GLOBAL` e no `config.example.yaml`; chave de preset entra no
+  `presets.PADRAO` e no `modelo.yaml`. Testes conferem que modelo e padrão são iguais. Nada de canal, nome ou
+  hashtag de criador no código: isso é do preset. Plano da mudança pra app genérico: `docs/plano-generico.md`.
 - O modo automático começa em `manual` e com aprovação ligada. Não mude esses padrões.
 - Banco do automático em `~\vnz-cortes\clipper.db`, fora do OneDrive de propósito. Logs em `~\vnz-cortes\logs`.
 - Testes (na raiz): `app\backend\.venv\Scripts\python -X utf8 -m unittest discover -s tests -t .`. Nenhum teste pode falar

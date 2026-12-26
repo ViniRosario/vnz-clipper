@@ -13,6 +13,7 @@ from clipper.banco import Banco
 from tests.test_postagem import Postagem
 
 HOJE = date(2026, 12, 16)
+CANAL = "https://www.youtube.com/@teste"
 HIST = ("data;arquivo;fonte;inicio;fim;titulo;nota\n"
         "2026-12-13;02 - A.mp4;https://www.youtube.com/watch?v=usado;00:00:10;00:00:40;A;90\n")
 
@@ -53,7 +54,7 @@ class TestRodada(unittest.TestCase):
             (self.pasta / "2026-12-16").mkdir(exist_ok=True)
             for m in momentos:
                 (self.pasta / "2026-12-16" / "01 - Corte bom.json").write_text(json.dumps(m["auto"]), encoding="utf-8")
-        return auto.rodada(dict(config.PADRAO), self.b, self.pasta, HOJE, ate, self.log.append, ytdlp, processar, montar)
+        return auto.rodada({**config.PADRAO, "canais": [CANAL]}, self.b, self.pasta, HOJE, ate, self.log.append, ytdlp, processar, montar)
 
     def test_rodada_inteira_escolhe_e_mostra_o_corte_sem_repetir_o_manual(self):
         self.assertTrue(self.rodar())
@@ -107,7 +108,7 @@ class TestPostar(Postagem):
         self.log = []
 
     def rodar(self, ate="postar", simular=False, ytdlp=ytdlp_falso, **cfg):
-        return auto.rodada({**config.PADRAO, "modo": "automatico", **cfg}, self.b, self.pasta, date.today(), ate,
+        return auto.rodada({**config.PADRAO, "modo": "automatico", "canais": [CANAL], **cfg}, self.b, self.pasta, date.today(), ate,
                            self.log.append, ytdlp, lambda v: ("pasta", []), lambda pasta, ms: None, simular)
 
     def test_posta_o_aprovado_e_deixa_o_pendente(self):
@@ -185,6 +186,8 @@ class TestMain(unittest.TestCase):
                   mock.patch.dict(os.environ, {"PASTA_CORTES": str(self.casa)})):
             p.start()
             self.addCleanup(p.stop)
+        (self.casa / "presets").mkdir()
+        (self.casa / "presets" / "teste.yaml").write_text(f"fontes:\n  canais: [{CANAL}]\n", encoding="utf-8")
 
     def main(self, *args):
         with mock.patch.object(sys, "argv", ["auto", *args]), mock.patch("builtins.print"):
@@ -206,6 +209,16 @@ class TestMain(unittest.TestCase):
     def test_chamada_na_mao_roda_mesmo_no_modo_manual(self):
         self.main()
         self.rodada.assert_called_once()
+
+    def test_sem_preset_ativo_nao_roda_e_diz_o_que_fazer(self):
+        (self.casa / "presets" / "teste.yaml").write_text("ativo: off\n", encoding="utf-8")
+        self.assertEqual(self.main(), 2)
+        self.rodada.assert_not_called()
+        self.assertIn("nenhum preset ativo", self.log())
+
+    def test_diz_no_log_qual_preset_rodou(self):
+        self.main()
+        self.assertIn("preset: teste", self.log())
 
     def test_sem_janela_pythonw_funciona_e_erro_inesperado_vai_pro_log(self):
         self.rodada.side_effect = KeyError("surpresa")

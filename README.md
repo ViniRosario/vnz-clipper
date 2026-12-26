@@ -84,8 +84,12 @@ O modo manual (app e skill) continua igual, e o automático nunca posta um corte
 - Em live longa só os 12 picos são transcritos (volume, chat, comentários e momentos mais repetidos).
 - Nunca repete trecho: tudo fica em `~\vnz-cortes\clipper.db`, junto com os cortes manuais do `historico.csv`.
 - Momento bom que sobra fica na reserva e entra nos próximos dias.
-- Tudo se ajusta num arquivo só, o `config.yaml` (canais, cortes por dia, horários de postagem, redes, aprovação): o
-  app cria na primeira mudança, ou `copy config.example.yaml config.yaml`.
+- Cada nicho de cortes é um **preset** em `presets\NOME.yaml`: canais, cortes por dia, nota mínima e se o corte espera
+  aprovação (`auto_publish: off` = modo revisão). Modelo comentado em `presets\exemplos\modelo.yaml`; o do Coringa em
+  `presets\exemplos\lives-coringa.yaml`. Por enquanto só um preset fica ativo de cada vez.
+- O que vale pra todos (modo, horários de postagem, redes) fica no `config.yaml`: o app cria na primeira mudança, ou
+  `copy config.example.yaml config.yaml`. Um `config.yaml` de antes dos presets vira `presets\principal.yaml` sozinho
+  (o antigo fica em `config.yaml.antes-dos-presets`).
 - O que aconteceu em cada rodada: `~\vnz-cortes\logs\auto-AAAA-MM-DD.log`.
 - Lives com restrição de idade são puladas (o YouTube só libera com login).
 

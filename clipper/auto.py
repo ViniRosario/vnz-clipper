@@ -7,7 +7,7 @@
   python -m clipper.auto --simular       faz tudo, mas em POSTAR só mostra os horários
 
 POSTAR só agenda corte aprovado, feito pelo modo automático, e só com "modo: automatico" na config.
-Rode na raiz do repo. Config em config.yaml (modelo: config.example.yaml). Pode rodar de novo no mesmo dia: só
+Rode na raiz do repo. Config em config.yaml (modelo: config.example.yaml) + o preset ativo em presets\\. Pode rodar de novo no mesmo dia: só
 completa o que falta. Log em ~/vnz-cortes/logs/auto-AAAA-MM-DD.log.
 Todo dia num horário fixo: scripts\\agendar-auto.ps1 (o Agendador do Windows chama com --agendado).
 """
@@ -187,6 +187,11 @@ def main() -> int:
         if a.agendado and cfg["modo"] != "automatico":
             log("modo manual: a rodada agendada não roda (troque no app, aba Automático)")
             return 0
+        if not cfg["preset"]:
+            log("não rodou: nenhum preset ativo. Copie um de presets\\exemplos pra presets\\ (ou crie a partir do "
+                "presets\\exemplos\\modelo.yaml)")
+            return 2
+        log(f"preset: {cfg['preset']}")
         with trava(CASA / "auto.lock", tentativas=4):      # o app pega a trava por um instante só pra ver se está livre
             banco = Banco()
             try:

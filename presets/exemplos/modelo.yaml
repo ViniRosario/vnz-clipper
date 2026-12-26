@@ -1,0 +1,27 @@
+# Modelo de preset: um nicho de cortes (lives, podcasts, memes...). Copie pra presets\NOME.yaml e mude o que quiser.
+# Chave que faltar vale exatamente o que está aqui. Segredos (chaves, tokens) NUNCA aqui: só no .env.
+# Por enquanto só um preset pode ficar ativo de cada vez (vários ao mesmo tempo chegam numa próxima versão).
+
+nome: ""                  # vazio = o nome do arquivo
+ativo: on                 # off = a rodada ignora este preset
+tratamento: longo         # longo = acha os melhores momentos de vídeos compridos (lives, podcasts)
+
+fontes:
+  # Canais do YouTube (lives e vídeos) e da Twitch (só os clipes mais vistos). Um link por linha:
+  #   - https://www.youtube.com/@canal
+  canais: []
+
+escolha:
+  tema: ""                # palavras que ganham prioridade no acervo, separadas por vírgula. Vazio = qualquer assunto
+  cortes_por_dia: 3
+  novos_por_dia: 2        # o resto vem do acervo; se não tiver novo bom, o acervo completa
+  nota_minima: 85         # sem momento bom o bastante, saem menos cortes
+  max_por_video: 2        # no mesmo dia, no máximo N cortes do mesmo vídeo
+  dias_novo: 7            # publicado há até N dias conta como "novo"
+  videos_por_rodada: 4    # no máximo N vídeos transcritos por rodada (é a parte demorada)
+  acervo_abrir: 15        # a cada rodada, abre os detalhes (likes, heatmap) de mais N vídeos antigos
+  picos_por_live: 12      # em live longa, só transcreve os N picos (2 min e meio cada)
+
+publicacao:
+  # off = modo revisão: o corte espera você aprovar no app antes de poder ser postado. on = já sai aprovado.
+  auto_publish: off

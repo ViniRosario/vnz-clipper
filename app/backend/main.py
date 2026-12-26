@@ -492,7 +492,8 @@ def ver_automatico():
         return {"titulo": c["titulo"], "nota": c["nota"], "origem": c["origem"], "video": c["video"]["titulo"],
                 "url": c["video"]["url"], "inicio": c["inicio"], "postado": reg.get(c["arquivo"], {})}
 
-    return {"modo": cfg["modo"], "modo_aprovacao": cfg["modo_aprovacao"], "cortes_por_dia": cfg["cortes_por_dia"],
+    return {"modo": cfg["modo"], "preset": cfg["preset"], "modo_aprovacao": cfg["modo_aprovacao"],
+            "cortes_por_dia": cfg["cortes_por_dia"],
             "erro": erro, "rodando": _rodada_em_andamento(), "agendado_as": modo_auto.horario_agendado(),
             "pendentes": [_corte(mp4, reg) for mp4 in _pendentes(reg)],
             "hoje": [{**item(c), "situacao": _situacao(c, reg)} for c in hoje],

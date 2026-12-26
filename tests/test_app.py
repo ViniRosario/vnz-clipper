@@ -130,12 +130,17 @@ class TestApp(unittest.TestCase):
         self.assertEqual([(c["titulo"], c["situacao"]) for c in a["hoje"]], [("A", "esperando aprovação")])
         self.assertEqual([(c["titulo"], c["nota"], c["video"]) for c in a["reserva"]], [("Guardado", 88, "Vídeo")])
 
-    def test_trocar_o_modo_e_a_aprovacao_grava_no_config(self):
+    def test_trocar_o_modo_e_a_aprovacao_grava_no_config_e_no_preset(self):
+        (self.config.parent / "presets").mkdir()
+        preset = self.config.parent / "presets" / "memes.yaml"
+        preset.write_text("publicacao:\n  auto_publish: off   # revisão\n", encoding="utf-8")
         self.assertEqual(main.ver_automatico()["modo"], "manual")
         main.mudar_automatico(main.PedidoModo(modo="automatico"))
         main.mudar_automatico(main.PedidoModo(modo_aprovacao=False))
         a = main.ver_automatico()
-        self.assertEqual((a["modo"], a["modo_aprovacao"]), ("automatico", False))
+        self.assertEqual((a["modo"], a["modo_aprovacao"], a["preset"]), ("automatico", False, "memes"))
+        self.assertEqual(preset.read_text(encoding="utf-8"), "publicacao:\n  auto_publish: on   # revisão\n")
+        self.assertNotIn("aprovacao", self.config.read_text(encoding="utf-8"))
 
     def test_config_quebrado_aparece_na_tela_e_nao_derruba_o_app(self):
         self.config.write_text("cortes_por_dia: muitos\n", encoding="utf-8")

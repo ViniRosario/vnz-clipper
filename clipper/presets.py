@@ -1,0 +1,190 @@
+"""Presets: um arquivo por nicho de cortes em presets/NOME.yaml (modelo comentado em presets/exemplos/modelo.yaml).
+
+O preset diz de onde vêm os vídeos, como escolher os momentos e se o corte espera aprovação. O que é igual pra
+todos (modo, horários e redes de postagem) fica no config.yaml. Os arquivos em presets/ são pessoais (fora do Git);
+os de presets/exemplos/ vão pro repo.
+
+Chave que faltar vale o PADRAO. Os nomes das chaves não se repetem entre as seções: é assim que o app troca um
+valor sem saber em que seção ele está.
+"""
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+import yaml
+
+from . import config
+
+MODELO = config.RAIZ / "presets" / "exemplos" / "modelo.yaml"
+
+PADRAO = {
+    "nome": "",
+    "ativo": True,
+    "tratamento": "longo",
+    "fontes": {"canais": []},
+    "escolha": {"tema": "", "cortes_por_dia": 3, "novos_por_dia": 2, "nota_minima": 85, "max_por_video": 2,
+                "dias_novo": 7, "videos_por_rodada": 4, "acervo_abrir": 15, "picos_por_live": 12},
+    "publicacao": {"auto_publish": False},
+}
+SECAO = {folha: secao for secao, d in PADRAO.items() if isinstance(d, dict) for folha in d}
+LIMITES = {"cortes_por_dia": (1, 10), "novos_por_dia": (0, 10), "nota_minima": (0, 100), "max_por_video": (1, 10),
+           "dias_novo": (1, 60), "videos_por_rodada": (1, 20), "acervo_abrir": (0, 200), "picos_por_live": (3, 40)}
+TRATAMENTOS = ("longo",)
+# o que o resto do código lê do preset, com os nomes de sempre (config.ler() devolve tudo junto com o global)
+PLANAS = ["preset", "tratamento", "canais", *PADRAO["escolha"], "modo_aprovacao"]
+
+
+def pasta(arquivo_config: Path | None = None) -> Path:
+    """presets/ ao lado do config.yaml (num teste com config em pasta temporária, os presets também ficam lá)."""
+    if os.getenv("CLIPPER_PRESETS"):
+        return Path(os.environ["CLIPPER_PRESETS"])
+    return Path(arquivo_config or config.ARQUIVO).parent / "presets"
+
+
+def arquivos(onde: Path) -> list[Path]:
+    return sorted(onde.glob("*.yaml")) if onde.is_dir() else []
+
+
+def _copia(d: dict) -> dict:
+    return {k: _copia(v) if isinstance(v, dict) else list(v) if isinstance(v, list) else v for k, v in d.items()}
+
+
+def conferir(texto: str, nome_arquivo: str) -> dict:
+    """Lê e valida o texto de um preset. Devolve o preset completo (com o padrão no que faltou)."""
+    p = _copia(PADRAO)
+    try:
+        lido = yaml.safe_load(texto) or {}
+    except yaml.YAMLError as e:
+        raise config.ErroConfig(f"{nome_arquivo} está mal escrito: {e}") from e
+    if not isinstance(lido, dict):
+        raise config.ErroConfig(f"{nome_arquivo} precisa ter linhas no formato chave: valor")
+    for chave, valor in lido.items():
+        if chave not in PADRAO:
+            raise config.ErroConfig(f"{nome_arquivo}: não conheço {chave}. As chaves são: {', '.join(PADRAO)}")
+        if isinstance(PADRAO[chave], dict):
+            if valor is None:
+                continue
+            if not isinstance(valor, dict):
+                raise config.ErroConfig(f"{nome_arquivo}: {chave} precisa ter as chaves embaixo dele, uma por linha")
+            estranhas = sorted(set(valor) - set(PADRAO[chave]))
+            if estranhas:
+                raise config.ErroConfig(f"{nome_arquivo}: em {chave}, não conheço {', '.join(map(str, estranhas))}. "
+                                        f"As chaves são: {', '.join(PADRAO[chave])}")
+            p[chave].update(valor)
+        else:
+            p[chave] = valor
+    p["nome"] = str(p["nome"] or Path(nome_arquivo).stem).strip()
+    e = p["escolha"]
+    for k, (mini, maxi) in LIMITES.items():
+        if isinstance(e[k], bool) or not isinstance(e[k], int) or not mini <= e[k] <= maxi:
+            raise config.ErroConfig(f"{nome_arquivo}: {k} precisa ser um número inteiro de {mini} a {maxi} "
+                                    f"(está {e[k]!r})")
+    if e["novos_por_dia"] > e["cortes_por_dia"]:
+        raise config.ErroConfig(f"{nome_arquivo}: novos_por_dia ({e['novos_por_dia']}) não pode passar de "
+                                f"cortes_por_dia ({e['cortes_por_dia']})")
+    e["tema"] = str(e["tema"] or "").strip()
+    for k, valor in (("ativo", p["ativo"]), ("auto_publish", p["publicacao"]["auto_publish"])):
+        if not isinstance(valor, bool):
+            raise config.ErroConfig(f"{nome_arquivo}: {k} precisa ser on ou off (está {valor!r})")
+    if p["tratamento"] not in TRATAMENTOS:
+        raise config.ErroConfig(f"{nome_arquivo}: tratamento precisa ser {' ou '.join(TRATAMENTOS)} "
+                                f"(está {p['tratamento']!r})")
+    canais = p["fontes"]["canais"] or []
+    if not isinstance(canais, list) or not all(isinstance(x, str) and x.startswith("http") for x in canais):
+        raise config.ErroConfig(f"{nome_arquivo}: canais precisa ser uma lista de links (https://...)")
+    p["fontes"]["canais"] = canais
+    return p
+
+
+def ler(arquivo: Path) -> dict:
+    return conferir(Path(arquivo).read_text(encoding="utf-8"), Path(arquivo).name)
+
+
+def ativo(onde: Path) -> tuple[dict | None, Path | None]:
+    """O preset ativo e o arquivo dele. (None, None) se não tem nenhum. Mais de um ativo: ErroConfig."""
+    ligados = [(p, arq) for arq in arquivos(onde) for p in [ler(arq)] if p["ativo"]]
+    if len(ligados) > 1:
+        raise config.ErroConfig("por enquanto só um preset pode ficar ativo de cada vez; desligue (ativo: off) um "
+                                f"destes: {', '.join(arq.name for _, arq in ligados)}")
+    return ligados[0] if ligados else (None, None)
+
+
+def achatar(p: dict) -> dict:
+    """Preset -> as chaves de sempre (canais, cortes_por_dia, modo_aprovacao...), que o resto do código já lê."""
+    return {"preset": p["nome"], "tratamento": p["tratamento"], **p["fontes"], **p["escolha"],
+            "modo_aprovacao": not p["publicacao"]["auto_publish"]}
+
+
+def para_preset(planas: dict) -> dict:
+    """O contrário do achatar: chaves de sempre -> chaves do preset (modo_aprovacao vira auto_publish)."""
+    out = {}
+    for k, v in planas.items():
+        if k == "modo_aprovacao":
+            if not isinstance(v, bool):
+                raise config.ErroConfig(f"modo_aprovacao precisa ser on ou off (está {v!r})")
+            out["auto_publish"] = not v
+        elif k != "preset":
+            out[k] = v
+    return out
+
+
+def _escrever_valor(valor) -> str:
+    if isinstance(valor, bool):
+        return "on" if valor else "off"
+    if isinstance(valor, list):
+        return "[" + ", ".join(valor) + "]"
+    if isinstance(valor, str) and (valor == "" or re.search(r"[:#,\[\]{}]|^\s|\s$", valor)):
+        return '"' + valor.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return str(valor)
+
+
+def trocar(texto: str, novas: dict) -> str:
+    """Troca valores no texto do preset sem mexer nos comentários. Chave que falta entra embaixo da seção dela."""
+    for chave, valor in novas.items():
+        escrito = _escrever_valor(valor)
+
+        def linha(m, chave=chave, valor=valor, escrito=escrito):
+            recuo, comentario = m.group(1), m.group(2) or ""
+            if isinstance(valor, list) and valor:          # lista com itens: um por linha, embaixo da chave
+                return f"{recuo}{chave}:{comentario}" + "".join(f"\n{recuo}  - {x}" for x in valor)
+            return f"{recuo}{chave}: {escrito}{comentario}"
+
+        texto, trocou = re.subn(rf"^([ \t]*){re.escape(chave)}:[^#\n]*?([ \t]*#.*)?$(?:\n[ \t]*- .*)*", linha,
+                                texto, count=1, flags=re.M)
+        if trocou:
+            continue
+        secao = SECAO.get(chave)       # chave que não estava no arquivo: lista entra como [a, b]
+        if not secao:
+            texto = f"{texto.rstrip()}\n{chave}: {escrito}\n"
+        elif re.search(rf"^{secao}:", texto, re.M):
+            texto = re.sub(rf"^{secao}:.*$", lambda m: f"{m.group(0)}\n  {chave}: {escrito}", texto, count=1,
+                           flags=re.M)
+        else:
+            texto = f"{texto.rstrip()}\n\n{secao}:\n  {chave}: {escrito}\n"
+    return texto
+
+
+def mudar(arquivo: Path, novas: dict) -> dict:
+    """Troca valores (chaves de sempre ou do preset) no arquivo do preset. Valor errado: ErroConfig, e o arquivo
+    fica como estava."""
+    arquivo = Path(arquivo)
+    texto = trocar(arquivo.read_text(encoding="utf-8"), para_preset(novas))
+    p = conferir(texto, arquivo.name)
+    arquivo.write_text(texto, encoding="utf-8", newline="\n")
+    return p
+
+
+def criar(arquivo: Path, valores: dict, nome: str = "") -> dict:
+    """Novo preset a partir do modelo comentado. Valores com as chaves de sempre ou do preset."""
+    arquivo = Path(arquivo)
+    novas = {"nome": nome or arquivo.stem, **para_preset(valores)}
+    texto = trocar(MODELO.read_text(encoding="utf-8"), novas)
+    # o modelo explica o que é o arquivo; o preset criado diz de onde veio
+    texto = re.sub(r"\A(#.*\n)+", f"# Preset {novas['nome']} (modelo comentado: presets\\\\exemplos\\\\modelo.yaml)\n",
+                   texto)
+    p = conferir(texto, arquivo.name)
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    arquivo.write_text(texto, encoding="utf-8", newline="\n")
+    return p

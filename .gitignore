@@ -26,3 +26,7 @@ dist/
 
 # claude code local
 .claude/settings.local.json
+
+# presets pessoais (os exemplos vão pro repo)
+presets/*.yaml
+config.yaml.*

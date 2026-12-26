@@ -75,25 +75,26 @@ def processador(cfg: dict, banco: Banco, pasta_cortes: Path, log) -> Processar:
 def escolher(cfg: dict, banco: Banco, hoje: date, processar: Processar, log=print) -> None:
     """Completa os cortes do dia. Rodar de novo no mesmo dia só preenche o que ainda falta."""
     dia = hoje.isoformat()
+    preset = cfg.get("preset") or None
     tentados: set[str] = set()
 
     def origem(v: dict) -> str:
         return "novo" if buscar.eh_novo(v, cfg, hoje) else "acervo"
 
     def faltam(qual: str) -> int:
-        do_dia = banco.do_dia(dia)
+        do_dia = banco.do_dia(dia, preset)
         total = cfg["cortes_por_dia"] - len(do_dia)
         if qual == "novo":
             return min(total, cfg["novos_por_dia"] - sum(c["origem"] == "novo" for c in do_dia))
         return total
 
     def da_reserva(qual: str, quantos: int) -> None:
-        for c in banco.cortes("reserva"):           # já vem da maior nota pra menor
+        for c in banco.cortes("reserva", preset):   # já vem da maior nota pra menor
             if quantos <= 0:
                 return
             if origem(c["video"]) != qual or c["nota"] < cfg["nota_minima"]:
                 continue
-            if sum(x["video_id"] == c["video_id"] for x in banco.do_dia(dia)) >= cfg["max_por_video"]:
+            if sum(x["video_id"] == c["video_id"] for x in banco.do_dia(dia, preset)) >= cfg["max_por_video"]:
                 continue
             banco.escolher(c["id"], dia, qual)
             quantos -= 1
@@ -111,6 +112,7 @@ def escolher(cfg: dict, banco: Banco, hoje: date, processar: Processar, log=prin
                 raise                               # sem o Claude nenhum vídeo vai dar certo: para a rodada
             except Exception as e:
                 if buscar.TEMPORARIO.search(str(e)):
+                    banco.adiar(v["id"], str(e)[:250])
                     raise RuntimeError("o YouTube está limitando (ou a internet caiu); tento de novo na próxima "
                                        f"rodada ({str(e)[:200]})") from e
                 # um vídeo com problema não derruba os outros

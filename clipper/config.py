@@ -45,7 +45,7 @@ class ErroConfig(ValueError):
 
 def _padrao() -> dict:
     from . import presets
-    return {**GLOBAL, **presets.achatar(presets.PADRAO), "preset": ""}
+    return {**GLOBAL, **presets.achatar(presets.PADRAO), "preset": "", "presets": []}
 
 
 def __getattr__(nome: str):
@@ -62,33 +62,50 @@ def ler_global(arquivo: Path | None = None) -> dict:
 
 
 def ler(arquivo: Path | None = None) -> dict:
-    """config.yaml + o preset ativo. Sem preset ativo, as chaves do preset valem o padrão e "preset" fica vazio."""
+    """config.yaml + o primeiro preset ativo (o app mostra esse). Sem preset ativo, as chaves do preset valem o
+    padrão e "preset" fica vazio. "presets" = os nomes de todos os ativos."""
     from . import presets
     arquivo = Path(arquivo or ARQUIVO)
     c = _migrar(arquivo)
-    p, _ = presets.ativo(presets.pasta(arquivo))
-    return {**c, **presets.achatar(p or presets.PADRAO), "preset": p["nome"] if p else ""}
+    ligados = presets.ativos(presets.pasta(arquivo))
+    p = ligados[0][0] if ligados else None
+    return {**c, **presets.achatar(p or presets.PADRAO), "preset": p["nome"] if p else "",
+            "presets": [x["nome"] for x, _ in ligados]}
 
 
-def mudar(novas: dict, arquivo: Path | None = None) -> dict:
+def ler_todos(arquivo: Path | None = None) -> list[dict]:
+    """Uma config por preset ativo (config.yaml + aquele preset), na ordem dos arquivos. É o que a rodada usa."""
+    from . import presets
+    arquivo = Path(arquivo or ARQUIVO)
+    c = _migrar(arquivo)
+    ligados = presets.ativos(presets.pasta(arquivo))
+    nomes = [p["nome"] for p, _ in ligados]
+    return [{**c, **presets.achatar(p), "presets": nomes} for p, _ in ligados]
+
+
+def mudar(novas: dict, arquivo: Path | None = None, preset: str | None = None) -> dict:
     """Troca valores sem mexer nos comentários: os globais no config.yaml (sem ele, parte do modelo), os do preset
-    no arquivo do preset ativo. Valor errado: ErroConfig, e os arquivos ficam como estavam."""
+    nos arquivos de todos os presets ativos (preset=NOME: só nesse). Valor errado: ErroConfig, e os arquivos ficam
+    como estavam."""
     from . import presets
     arquivo = Path(arquivo or ARQUIVO)
     _migrar(arquivo)
     do_preset = {k: v for k, v in novas.items() if k in presets.PLANAS}
     globais = {k: v for k, v in novas.items() if k not in do_preset}
+    alvos = []
     if do_preset:
-        _, arq = presets.ativo(presets.pasta(arquivo))
-        if not arq:
-            raise ErroConfig(f"{', '.join(do_preset)} fica no preset, e nenhum preset está ativo. Crie um em "
-                             "presets\\ (modelo em presets\\exemplos\\modelo.yaml)")
-        presets.conferir(presets.trocar(arq.read_text(encoding="utf-8"), presets.para_preset(do_preset)), arq.name)
+        alvos = [arq for p, arq in presets.ativos(presets.pasta(arquivo)) if preset in (None, p["nome"])]
+        if not alvos:
+            raise ErroConfig(f"{', '.join(do_preset)} fica no preset, e nenhum preset está ativo"
+                             + (f" com o nome {preset}" if preset else "") + ". Crie um em presets\\ (modelo em "
+                             "presets\\exemplos\\modelo.yaml)")
+        for arq in alvos:                       # confere todos antes de gravar qualquer um
+            presets.conferir(presets.trocar(arq.read_text(encoding="utf-8"), presets.para_preset(do_preset)), arq.name)
     if globais:
         texto = _trocar((arquivo if arquivo.exists() else MODELO).read_text(encoding="utf-8"), globais)
         _conferir(texto, arquivo)
         arquivo.write_text(texto, encoding="utf-8", newline="\n")
-    if do_preset:
+    for arq in alvos:
         presets.mudar(arq, do_preset)
     return ler(arquivo)
 

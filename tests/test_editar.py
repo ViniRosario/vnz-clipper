@@ -1,10 +1,11 @@
 import json
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
+from unittest import mock
 
-from clipper import config, editar
+from clipper import banco as banco_mod, config, editar
 from clipper.banco import Banco
 
 HOJE = date(2026, 12, 17)
@@ -18,6 +19,10 @@ class TestEditar(unittest.TestCase):
         self.b = Banco(self.pasta / "t.db")
         self.addCleanup(self.b.fechar)
         self.cfg, self.log, self.chamadas = dict(config.PADRAO), [], []
+        # aqui as rodadas vêm uma atrás da outra: sem a espera entre tentativas (ela tem teste no test_banco)
+        p = mock.patch.object(banco_mod, "ESPERAS", [timedelta(0)] * 3)
+        p.start()
+        self.addCleanup(p.stop)
 
     def escolhido(self, video, *inicios, dia="2026-12-17"):
         self.b.salvar_lista([{"id": video, "tipo": "video", "url": f"https://y/watch?v={video}", "titulo": video,

@@ -95,6 +95,35 @@ def rodada(cfg: dict, banco: Banco, pasta_cortes: Path, hoje: date, ate: str, lo
         return False
 
 
+def rodada_todos(cfgs: list[dict], banco: Banco, pasta_cortes: Path, hoje: date, ate: str, log,
+                 ytdlp=buscar.ytdlp, processar=None, montar=None, simular: bool = False) -> bool:
+    """Um preset depois do outro (cada um com a própria cota do dia); um que falha não para os outros. POSTAR uma
+    vez só no fim, com o que estiver aprovado de todos."""
+    if len(cfgs) == 1 and cfgs[0].get("preset"):
+        banco.adotar(cfgs[0]["preset"])         # vídeos de antes dos presets ficam com o único preset
+    deu_certo = True
+    for cfg in cfgs:
+        nome = cfg.get("preset") or "sem preset"
+        log(f"#### preset {nome} ####")
+
+        def log_do(texto, nome=nome):
+            log(f"[{nome}] {texto}" if str(texto).strip() else texto)
+
+        try:
+            deu_certo &= preparar(cfg, banco, pasta_cortes, hoje, ate, log_do, ytdlp, processar, montar)
+        except Exception as e:
+            log_do(f"parou: {e}")
+            deu_certo = False
+    if ate != "postar" or not cfgs:
+        return deu_certo
+    log("== POSTAR ==")
+    try:
+        return postar(cfgs[0], log, simular) and deu_certo
+    except Exception as e:
+        log(f"POSTAR parou: {e}")
+        return False
+
+
 def postar(cfg: dict, log, simular: bool = False) -> bool:
     """Agenda no Buffer os cortes do modo automático já aprovados. Devolve False se alguma rede falhou."""
     from vnz_postador import auto as postador
@@ -120,7 +149,8 @@ def postar(cfg: dict, log, simular: bool = False) -> bool:
 
 
 def preparar(cfg: dict, banco: Banco, pasta_cortes: Path, hoje: date, ate: str, log, ytdlp, processar, montar) -> bool:
-    """BUSCAR, ESCOLHER e EDITAR: deixa os cortes do dia prontos na pasta."""
+    """BUSCAR, ESCOLHER e EDITAR de um preset: deixa os cortes do dia dele prontos na pasta."""
+    preset = cfg.get("preset") or None
     log("== BUSCAR ==")
     try:
         buscar.atualizar(cfg, banco, hoje, log, ytdlp)
@@ -145,9 +175,9 @@ def preparar(cfg: dict, banco: Banco, pasta_cortes: Path, hoje: date, ate: str, 
     except Exception as e:
         log(f"ESCOLHER parou: {e}")
         deu_certo = False
-    do_dia = banco.do_dia(hoje.isoformat())
+    do_dia = banco.do_dia(hoje.isoformat(), preset)
     log(f"{len(do_dia)} de {cfg['cortes_por_dia']} corte(s) escolhido(s) pra {hoje:%d/%m}; "
-        f"{len(banco.cortes('reserva'))} na reserva")
+        f"{len(banco.cortes('reserva', preset))} na reserva")
     for c in do_dia:
         log(escolher.resumo(c))
     if ate == "escolher":
@@ -159,7 +189,7 @@ def preparar(cfg: dict, banco: Banco, pasta_cortes: Path, hoje: date, ate: str, 
     except Exception as e:
         log(f"EDITAR parou: {e}")
         deu_certo = False
-    prontos = [c for c in banco.do_dia(hoje.isoformat()) if c["status"] == "pronto"]
+    prontos = [c for c in banco.do_dia(hoje.isoformat(), preset) if c["status"] == "pronto"]
     log(f"{len(prontos)} corte(s) de hoje pronto(s)" + ("; aprove na aba Automático do app:" if cfg["modo_aprovacao"]
                                                         else ":"))
     for c in prontos:
@@ -187,15 +217,16 @@ def main() -> int:
         if a.agendado and cfg["modo"] != "automatico":
             log("modo manual: a rodada agendada não roda (troque no app, aba Automático)")
             return 0
-        if not cfg["preset"]:
+        cfgs = config.ler_todos()
+        if not cfgs:
             log("não rodou: nenhum preset ativo. Copie um de presets\\exemplos pra presets\\ (ou crie a partir do "
                 "presets\\exemplos\\modelo.yaml)")
             return 2
-        log(f"preset: {cfg['preset']}")
+        log(f"preset(s): {', '.join(c['preset'] for c in cfgs)}")
         with trava(CASA / "auto.lock", tentativas=4):      # o app pega a trava por um instante só pra ver se está livre
             banco = Banco()
             try:
-                return 0 if rodada(cfg, banco, pasta_cortes(), hoje, a.ate, log, simular=a.simular) else 1
+                return 0 if rodada_todos(cfgs, banco, pasta_cortes(), hoje, a.ate, log, simular=a.simular) else 1
             finally:
                 banco.fechar()
     except (JaRodando, config.ErroConfig, RuntimeError) as e:

@@ -1,6 +1,8 @@
 import json
 import tempfile
 import unittest
+import os
+import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -55,6 +57,55 @@ class TestBuscar(unittest.TestCase):
         c = {**config.PADRAO, "canais": [YT], **cfg}
         buscar.atualizar(c, self.b, HOJE, self.log.append, ytdlp)
         return c
+
+    # ---- links e pastas
+    def arquivo(self, pasta, nome, conteudo=b"video", idade=3600):
+        arq = Path(pasta) / nome
+        arq.parent.mkdir(parents=True, exist_ok=True)
+        arq.write_bytes(conteudo)
+        os.utime(arq, (time.time() - idade, time.time() - idade))
+        return arq
+
+    def test_pasta_monitorada_entra_uma_vez_por_conteudo(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.arquivo(d, "a.mp4", b"um")
+            self.arquivo(d, "sub/copia de a.MP4", b"um")         # mesmo conteúdo com outro nome
+            self.arquivo(d, "b.mov", b"dois")
+            self.arquivo(d, "notas.txt", b"x")
+            self.arquivo(d, "copiando.mp4", b"tres", idade=5)    # ainda pode estar sendo copiado
+            buscar.atualizar({**config.PADRAO, "preset": "memes", "pastas": [d]}, self.b, HOJE, self.log.append,
+                             YtdlpFalso(), duracao=lambda arq: 120)
+            vs = self.b.videos("novo", "memes")
+            self.assertEqual(sorted(v["titulo"] for v in vs), ["a", "b"])
+            self.assertTrue(all(v["tipo"] == "arquivo" and v["id"].startswith("arq-") for v in vs))
+            buscar.atualizar({**config.PADRAO, "preset": "memes", "pastas": [d]}, self.b, HOJE, self.log.append,
+                             YtdlpFalso(), duracao=lambda arq: 120)
+            self.assertEqual(len(self.b.videos("novo")), 2)
+
+    def test_arquivo_curto_demais_fica_de_fora_e_pasta_que_nao_existe_e_avisada(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.arquivo(d, "a.mp4")
+            buscar.atualizar({**config.PADRAO, "pastas": [d, d + "-nao"]}, self.b, HOJE, self.log.append, YtdlpFalso(),
+                             duracao=lambda arq: 10)
+        self.assertEqual(self.b.videos("novo"), [])
+        self.assertTrue(any("não existe" in x for x in self.log))
+
+    def test_link_solto_e_aberto_uma_vez_e_conta_como_novo_mesmo_antigo(self):
+        y = YtdlpFalso(detalhes={"L1": {"title": "Podcast antigo", "duration": 3600, "upload_date": "20200101"}})
+        cfg = {**config.PADRAO, "links": ["https://www.youtube.com/watch?v=L1"]}
+        buscar.atualizar(cfg, self.b, HOJE, self.log.append, y)
+        buscar.atualizar(cfg, self.b, HOJE, self.log.append, y)
+        self.assertEqual(y.abertos, ["L1"])
+        self.assertEqual([(v["titulo"], v["tipo"]) for v in buscar.novos(self.b, cfg, HOJE)], [("Podcast antigo", "link")])
+
+    def test_novos_de_um_preset_nao_aparecem_no_outro_e_esperando_fica_de_fora(self):
+        self.b.salvar_lista([{"id": "a", "tipo": "link", "url": "u", "titulo": "a", "views": 0, "duracao": 900,
+                              "publicado": None}], "memes")
+        self.b.salvar_lista([{"id": "b", "tipo": "link", "url": "u", "titulo": "b", "views": 0, "duracao": 900,
+                              "publicado": None}], "podcasts")
+        self.assertEqual([v["id"] for v in buscar.novos(self.b, {**config.PADRAO, "preset": "memes"}, HOJE)], ["a"])
+        self.b.adiar("a", "429")
+        self.assertEqual(buscar.novos(self.b, {**config.PADRAO, "preset": "memes"}, HOJE), [])
 
     # ---- listar
     def test_lista_lives_videos_e_clipes_da_twitch(self):

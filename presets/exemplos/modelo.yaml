@@ -1,6 +1,6 @@
 # Modelo de preset: um nicho de cortes (lives, podcasts, memes...). Copie pra presets\NOME.yaml e mude o que quiser.
 # Chave que faltar vale exatamente o que está aqui. Segredos (chaves, tokens) NUNCA aqui: só no .env.
-# Por enquanto só um preset pode ficar ativo de cada vez (vários ao mesmo tempo chegam numa próxima versão).
+# Vários presets podem ficar ativos ao mesmo tempo: cada um tem a própria cota de cortes por dia.
 
 nome: ""                  # vazio = o nome do arquivo
 ativo: on                 # off = a rodada ignora este preset
@@ -10,6 +10,11 @@ fontes:
   # Canais do YouTube (lives e vídeos) e da Twitch (só os clipes mais vistos). Um link por linha:
   #   - https://www.youtube.com/@canal
   canais: []
+  # Links de vídeos soltos (VOD, vídeo, live já encerrada). Cada um entra uma vez só.
+  links: []
+  # Pastas do PC: vídeo novo que aparecer nelas entra sozinho (o mesmo arquivo em duas pastas conta uma vez).
+  #   - D:\Videos\entrada
+  pastas: []
 
 escolha:
   tema: ""                # palavras que ganham prioridade no acervo, separadas por vírgula. Vazio = qualquer assunto

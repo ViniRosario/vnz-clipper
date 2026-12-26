@@ -1,9 +1,10 @@
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
+from unittest import mock
 
-from clipper import config, escolher
+from clipper import banco as banco_mod, config, escolher
 from clipper.banco import Banco
 
 HOJE = date(2026, 12, 16)
@@ -25,6 +26,10 @@ class TestEscolher(unittest.TestCase):
         self.b = Banco(Path(tmp.name) / "t.db")
         self.addCleanup(self.b.fechar)
         self.cfg, self.processados, self.log = dict(config.PADRAO), [], []
+        # aqui as rodadas vêm uma atrás da outra: sem a espera entre tentativas (ela tem teste no test_banco)
+        p = mock.patch.object(banco_mod, "ESPERAS", [timedelta(0)] * 3)
+        p.start()
+        self.addCleanup(p.stop)
 
     def videos(self, novos=(), acervo=()):
         self.b.salvar_lista([video(i, f"2026-12-{15 - k:02d}") for k, i in enumerate(novos)]

@@ -1,9 +1,10 @@
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from clipper.banco import Banco, id_da_url, segundos
+from clipper.banco import Banco, id_da_url, na_vez, segundos
 
 HIST = [{"data": "2026-12-13", "arquivo": "02 - A.mp4", "fonte": "https://www.youtube.com/watch?v=4IAy_HwSi9c",
          "inicio": "00:02:06", "fim": "00:02:40", "titulo": "A", "nota": "90"}]
@@ -106,6 +107,51 @@ class TestBanco(unittest.TestCase):
         self.assertEqual((self.b.video("v1")["status"], self.b.video("v1")["falhas"]), ("novo", 2))
         self.b.falhou("v1", "ffmpeg")
         self.assertEqual((self.b.video("v1")["status"], self.b.video("v1")["motivo"]), ("bloqueado", "ffmpeg"))
+
+    def test_falha_espera_cada_vez_mais_antes_de_tentar_de_novo(self):
+        self.b.salvar_lista([video()])
+        esperas = []
+        for _ in range(3):
+            self.b.falhou("v1", "ffmpeg")
+            quando = datetime.fromisoformat(self.b.video("v1")["proxima_tentativa"])
+            esperas.append(round((quando - datetime.now()).total_seconds() / 60))
+        self.assertEqual(esperas, [5, 30, 120])
+        self.assertFalse(na_vez(self.b.video("v1")))
+        self.assertTrue(na_vez(self.b.video("v1"), (datetime.now() + timedelta(hours=3)).isoformat()))
+
+    def test_site_limitando_adia_sem_contar_falha(self):
+        self.b.salvar_lista([video()])
+        self.b.adiar("v1", "429")
+        v = self.b.video("v1")
+        self.assertEqual((v["falhas"], v["status"]), (0, "novo"))
+        self.assertFalse(na_vez(v))
+
+    def test_corte_que_falha_tambem_espera(self):
+        self.b.salvar_lista([video()])
+        c = self.b.guardar_momentos("v1", [momento("00:01:00", "00:01:30")])[0]
+        self.b.corte_falhou(c["id"], "403")
+        self.assertFalse(na_vez(self.b.cortes("reserva")[0]))
+
+    def test_cada_video_e_do_preset_que_achou_primeiro(self):
+        self.b.salvar_lista([video("a")], "memes")
+        self.b.salvar_lista([video("a"), video("b")], "podcasts")
+        self.assertEqual([(v["id"], v["preset"]) for v in self.b.videos("novo")], [("a", "memes"), ("b", "podcasts")])
+        self.assertEqual([v["id"] for v in self.b.videos("novo", "podcasts")], ["b"])
+
+    def test_cortes_e_dia_separados_por_preset(self):
+        self.b.salvar_lista([video("a")], "memes")
+        self.b.salvar_lista([video("b")], "podcasts")
+        for vid in ("a", "b"):
+            c = self.b.guardar_momentos(vid, [momento("00:01:00", "00:01:30")])[0]
+            self.b.escolher(c["id"], "2026-12-17", "novo")
+        self.assertEqual([c["video_id"] for c in self.b.do_dia("2026-12-17", "memes")], ["a"])
+        self.assertEqual(len(self.b.do_dia("2026-12-17")), 2)
+
+    def test_videos_de_antes_dos_presets_ficam_com_o_preset(self):
+        self.b.salvar_lista([video("a")])
+        self.assertEqual(self.b.adotar("principal"), 1)
+        self.b.salvar_lista([video("a")], "outro")          # já tem dono: não troca
+        self.assertEqual(self.b.video("a")["preset"], "principal")
 
     def test_banco_da_versao_anterior_ganha_as_colunas_novas(self):
         arq = Path(self.b.con.execute("PRAGMA database_list").fetchone()[2]).with_name("velho.db")

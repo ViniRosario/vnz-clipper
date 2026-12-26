@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 from typing import Callable
 
-from .banco import Banco
+from .banco import Banco, na_vez
 from .escolher import TRABALHO, limpar, saida_no_log
 
 Montar = Callable[[str, list], None]        # recebe a pasta de trabalho e os momentos
@@ -52,8 +52,8 @@ def editar(cfg: dict, banco: Banco, hoje: date, pasta_cortes: Path, montar: Mont
     """Monta o que falta do dia. Devolve False se algum corte não saiu (fica pra próxima rodada)."""
     conferir(banco, pasta_cortes)
     por_video: dict[str, list[dict]] = {}
-    for c in banco.do_dia(hoje.isoformat()):
-        if c["status"] == "escolhido":
+    for c in banco.do_dia(hoje.isoformat(), cfg.get("preset") or None):
+        if c["status"] == "escolhido" and na_vez(c):        # falhou há pouco: espera antes de tentar de novo
             por_video.setdefault(c["video_id"], []).append(c)
     if not por_video:
         log("nada pra montar")

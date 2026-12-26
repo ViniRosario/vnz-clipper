@@ -181,7 +181,7 @@ class TestMain(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.casa = Path(tmp.name)
         self.rodada = mock.Mock(return_value=True)
-        for p in (mock.patch.object(auto, "CASA", self.casa), mock.patch.object(auto, "rodada", self.rodada),
+        for p in (mock.patch.object(auto, "CASA", self.casa), mock.patch.object(auto, "rodada_todos", self.rodada),
                   mock.patch.object(auto, "Banco"), mock.patch.object(config, "ARQUIVO", self.casa / "config.yaml"),
                   mock.patch.dict(os.environ, {"PASTA_CORTES": str(self.casa)})):
             p.start()
@@ -218,7 +218,7 @@ class TestMain(unittest.TestCase):
 
     def test_diz_no_log_qual_preset_rodou(self):
         self.main()
-        self.assertIn("preset: teste", self.log())
+        self.assertIn("preset(s): teste", self.log())
 
     def test_sem_janela_pythonw_funciona_e_erro_inesperado_vai_pro_log(self):
         self.rodada.side_effect = KeyError("surpresa")

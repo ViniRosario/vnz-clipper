@@ -1,23 +1,31 @@
-"""BUSCAR: lista os vídeos dos canais, guarda no banco e diz quais são os novos e os melhores do acervo.
+"""BUSCAR: lista os vídeos das fontes do preset, guarda no banco e diz quais são os novos e os melhores do acervo.
 
-Tudo pelo yt-dlp, sem chave de API e sem baixar vídeo. A lista traz as views de todos; likes, comentários e heatmap
-só abrindo cada um (~5 s), então a cada rodada abre mais alguns dos mais vistos e guarda.
+Fontes: canais (YouTube e clipes da Twitch), links soltos e pastas do PC. Os links e os arquivos das pastas sempre
+contam como "novo" (você pôs lá de propósito). Tudo pelo yt-dlp, sem chave de API e sem baixar vídeo. A lista traz as
+views de todos; likes, comentários e heatmap só abrindo cada um (~5 s), então a cada rodada abre mais alguns dos mais
+vistos e guarda. Arquivo de pasta é reconhecido pelo conteúdo (hash): o mesmo vídeo em duas pastas entra uma vez.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from .banco import Banco, id_da_url
+from .banco import Banco, id_da_url, na_vez
 
 AMBIENTE = Path.home() / "vnz-cortes" / "ambiente" / "Scripts"      # o yt-dlp da skill
 CAMPOS = "%(.{id,title,view_count,duration,timestamp,live_status,url})j"
-DUR_MIN = {"live": 180, "video": 180, "clipe": 15}
+DUR_MIN = {"live": 180, "video": 180, "clipe": 15, "link": 60, "arquivo": 60}
+EXTENSOES = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
+SEMPRE_NOVO = ("link", "arquivo")           # você pôs lá de propósito: não importa a data
+COPIANDO_S = 60                             # arquivo mexido há menos que isso ainda pode estar sendo copiado
 CLIPES = 300                                # quantos clipes da Twitch listar (os mais vistos)
 FORA = re.compile(r"videoclipe|clipe oficial|official (music )?video|trailer|teaser", re.I)     # música e propaganda
 BLOQUEADO = re.compile(r"confirm your age|age.restricted|members.only|join this channel|private video|"
@@ -50,6 +58,77 @@ def _abas(canal: str) -> list[tuple[str, str, list]]:
     # sem lang=pt aqui: com os títulos em português o yt-dlp lê "2,9 mi de visualizações" como 29 e perde a data
     datas = ["--extractor-args", "youtubetab:approximate_date"]
     return [("live", f"{canal}/streams", datas), ("video", f"{canal}/videos", datas)]
+
+
+def ffprobe() -> str:
+    """O ffprobe que a skill instalou (static_ffmpeg); se não achar, o do sistema."""
+    da_skill = AMBIENTE.parent / "Lib" / "site-packages" / "static_ffmpeg" / "bin" / "win32" / "ffprobe.exe"
+    return str(da_skill) if da_skill.exists() else (shutil.which("ffprobe") or "ffprobe")
+
+
+def duracao_arquivo(arq: Path) -> float:
+    r = subprocess.run([ffprobe(), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(arq)],
+                       capture_output=True, text=True, timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return 0.0
+
+
+def id_arquivo(arq: Path) -> str:
+    """Pelo conteúdo (tamanho + começo + fim), não pelo nome: renomear ou copiar pra outra pasta não duplica."""
+    h = hashlib.sha1(str(arq.stat().st_size).encode())
+    with open(arq, "rb") as f:
+        h.update(f.read(1 << 20))
+        if arq.stat().st_size > 2 << 20:
+            f.seek(-(1 << 20), os.SEEK_END)
+            h.update(f.read(1 << 20))
+    return f"arq-{h.hexdigest()[:16]}"
+
+
+def listar_pastas(pastas: list[str], banco: Banco, log, duracao=duracao_arquivo) -> list[dict]:
+    """Vídeos novos das pastas monitoradas. Os já conhecidos (mesmo conteúdo) ficam de fora."""
+    out = {}
+    for pasta in pastas:
+        p = Path(os.path.expandvars(pasta)).expanduser()
+        if not p.is_dir():
+            log(f"a pasta {pasta} não existe (ou o HD não está ligado): pulei")
+            continue
+        for arq in sorted(p.rglob("*")):
+            if arq.suffix.lower() not in EXTENSOES or not arq.is_file():
+                continue
+            if time.time() - arq.stat().st_mtime < COPIANDO_S:
+                continue
+            try:
+                vid = id_arquivo(arq)
+            except OSError:
+                continue
+            if vid in out or banco.video(vid):
+                continue
+            out[vid] = {"id": vid, "tipo": "arquivo", "url": str(arq.resolve()), "titulo": arq.stem, "views": 0,
+                        "duracao": duracao(arq), "publicado": datetime.fromtimestamp(arq.stat().st_mtime).date().isoformat()}
+    return [v for v in out.values() if v["duracao"] >= DUR_MIN["arquivo"]]
+
+
+def listar_links(links: list[str], banco: Banco, log, rodar: Ytdlp) -> list[dict]:
+    """Links soltos que ainda não estão no banco (cada um é aberto uma vez só, pra saber título e duração)."""
+    out = []
+    for link in links:
+        if banco.video(id_da_url(link)):
+            continue
+        codigo, saida, erro = rodar(["--dump-json", "--no-playlist", link])
+        if codigo or not saida.strip():
+            log(f"não consegui abrir o link {link}: {_erro(erro)}")
+            continue
+        i = json.loads(saida.splitlines()[0])
+        if i.get("live_status") in ("is_live", "is_upcoming"):
+            log(f"o link {link} ainda está ao vivo: tento de novo quando acabar")
+            continue
+        d = i.get("upload_date")
+        out.append({"id": id_da_url(link), "tipo": "link", "url": link, "titulo": (i.get("title") or "").strip(),
+                    "views": i.get("view_count") or 0, "duracao": i.get("duration") or 0,
+                    "publicado": f"{d[:4]}-{d[4:6]}-{d[6:]}" if d else None})
+    return [v for v in out if v["duracao"] >= DUR_MIN["link"]]
 
 
 def listar(canais: list[str], log, rodar: Ytdlp) -> list[dict]:
@@ -101,11 +180,18 @@ def _abrir(banco: Banco, v: dict, log, rodar: Ytdlp) -> bool:
     return True
 
 
-def atualizar(cfg: dict, banco: Banco, hoje: date, log=print, rodar: Ytdlp = ytdlp) -> None:
-    videos = listar(cfg["canais"], log, rodar)
-    banco.salvar_lista(videos)
-    log(f"{len(videos)} vídeos, lives e clipes na lista")
+def atualizar(cfg: dict, banco: Banco, hoje: date, log=print, rodar: Ytdlp = ytdlp,
+              duracao=duracao_arquivo) -> None:
+    preset = cfg.get("preset") or ""
+    videos = listar(cfg["canais"], log, rodar) if cfg.get("canais") else []
+    soltos = listar_links(cfg.get("links") or [], banco, log, rodar) + listar_pastas(cfg.get("pastas") or [], banco,
+                                                                                   log, duracao)
+    if not videos and not soltos and not cfg.get("links") and not cfg.get("pastas") and not cfg.get("canais"):
+        log("esse preset não tem nenhuma fonte (canais, links ou pastas)")
+    banco.salvar_lista(videos + soltos, preset)
+    log(f"{len(videos)} vídeos, lives e clipes na lista" + (f"; {len(soltos)} link(s)/arquivo(s) novo(s)" if soltos else ""))
     fechados = [v for v in novos(banco, cfg, hoje) if not v["aberto_em"]]
+    fechados = [v for v in fechados if v["tipo"] not in SEMPRE_NOVO]      # esses já vieram com os detalhes
     fechados += [v for v in acervo(banco, cfg, hoje) if not v["aberto_em"] and v["tipo"] != "clipe"][:cfg["acervo_abrir"]]
     if fechados:
         log(f"abrindo {len(fechados)} vídeos pra pegar likes, comentários e momentos mais repetidos…")
@@ -115,14 +201,22 @@ def atualizar(cfg: dict, banco: Banco, hoje: date, log=print, rodar: Ytdlp = ytd
 
 
 def eh_novo(v: dict, cfg: dict, hoje: date) -> bool:
+    if v["tipo"] in SEMPRE_NOVO:
+        return True
     limite = (hoje - timedelta(days=cfg["dias_novo"])).isoformat()
     return v["tipo"] != "clipe" and (v["publicado"] or "") >= limite
 
 
+def da_fila(banco: Banco, cfg: dict) -> list[dict]:
+    """Os vídeos ainda não processados deste preset que não estão esperando pra tentar de novo."""
+    return [v for v in banco.videos("novo", cfg.get("preset") or None) if na_vez(v)]
+
+
 def novos(banco: Banco, cfg: dict, hoje: date) -> list[dict]:
-    """Publicados há poucos dias e ainda não processados, mais recente primeiro."""
-    return sorted((v for v in banco.videos("novo") if eh_novo(v, cfg, hoje)),
-                  key=lambda v: (v["publicado"], v["views"]), reverse=True)
+    """Links e arquivos das pastas primeiro (você pôs lá de propósito); depois os publicados há poucos dias, mais
+    recente primeiro."""
+    return sorted((v for v in da_fila(banco, cfg) if eh_novo(v, cfg, hoje)),
+                  key=lambda v: (v["tipo"] in SEMPRE_NOVO, v["publicado"] or "", v["views"]), reverse=True)
 
 
 def acervo(banco: Banco, cfg: dict, hoje: date) -> list[dict]:
@@ -131,7 +225,7 @@ def acervo(banco: Banco, cfg: dict, hoje: date) -> list[dict]:
     Views viram posição dentro do tipo (0 a 60): uma live, um vídeo e um clipe da Twitch têm públicos de tamanhos
     muito diferentes. Somam: likes e comentários por view (até 20), ter heatmap (10) e bater com o tema (40).
     """
-    todos = banco.videos("novo")
+    todos = da_fila(banco, cfg)
     temas = [t.strip().lower() for t in cfg["tema"].split(",") if t.strip()]
     por_tipo: dict[str, list[int]] = {}
     for v in todos:

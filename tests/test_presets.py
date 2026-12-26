@@ -47,11 +47,33 @@ class TestPresets(unittest.TestCase):
         self.preset("b", "")
         self.assertEqual(config.ler(self.config)["preset"], "b")
 
-    def test_dois_ativos_ainda_nao_pode_e_diz_quais(self):
-        self.preset("a", "")
-        self.preset("b", "")
-        with self.assertRaisesRegex(config.ErroConfig, "a.yaml, b.yaml"):
+    def test_varios_ativos_cada_um_com_a_propria_config(self):
+        self.preset("a", "escolha:\n  cortes_por_dia: 1\n  novos_por_dia: 1\n")
+        self.preset("b", "escolha:\n  cortes_por_dia: 4\n")
+        self.preset("c", "ativo: off\n")
+        todos = config.ler_todos(self.config)
+        self.assertEqual([(c["preset"], c["cortes_por_dia"]) for c in todos], [("a", 1), ("b", 4)])
+        self.assertEqual((config.ler(self.config)["preset"], config.ler(self.config)["presets"]), ("a", ["a", "b"]))
+
+    def test_dois_ativos_com_o_mesmo_nome_e_avisado(self):
+        self.preset("a", "nome: memes\n")
+        self.preset("b", "nome: memes\n")
+        with self.assertRaisesRegex(config.ErroConfig, "mesmo nome"):
             config.ler(self.config)
+
+    def test_mudar_aprovacao_vale_pra_todos_os_ativos_ou_so_pro_escolhido(self):
+        a, b = self.preset("a", ""), self.preset("b", "")
+        config.mudar({"modo_aprovacao": False}, self.config)
+        self.assertEqual([presets.ler(x)["publicacao"]["auto_publish"] for x in (a, b)], [True, True])
+        config.mudar({"modo_aprovacao": True}, self.config, preset="b")
+        self.assertEqual([presets.ler(x)["publicacao"]["auto_publish"] for x in (a, b)], [True, False])
+
+    def test_links_e_pastas_sao_conferidos(self):
+        for texto, chave in (("fontes:\n  links: [abc]\n", "links"), ("fontes:\n  pastas: [1]\n", "pastas")):
+            with self.subTest(chave):
+                self.preset("a", texto)
+                with self.assertRaisesRegex(config.ErroConfig, chave):
+                    config.ler(self.config)
 
     def test_chave_errada_diz_em_que_secao(self):
         self.preset("a", "escolha:\n  cortes_por_dai: 2\n")

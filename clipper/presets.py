@@ -4,6 +4,7 @@ O preset diz de onde vêm os vídeos, como escolher os momentos e se o corte esp
 todos (modo, horários e redes de postagem) fica no config.yaml. Os arquivos em presets/ são pessoais (fora do Git);
 os de presets/exemplos/ vão pro repo.
 
+Vários presets podem ficar ativos ao mesmo tempo: cada um tem a própria cota do dia e os próprios vídeos.
 Chave que faltar vale o PADRAO. Os nomes das chaves não se repetem entre as seções: é assim que o app troca um
 valor sem saber em que seção ele está.
 """
@@ -24,7 +25,7 @@ PADRAO = {
     "nome": "",
     "ativo": True,
     "tratamento": "longo",
-    "fontes": {"canais": []},
+    "fontes": {"canais": [], "links": [], "pastas": []},
     "escolha": {"tema": "", "cortes_por_dia": 3, "novos_por_dia": 2, "nota_minima": 85, "max_por_video": 2,
                 "dias_novo": 7, "videos_por_rodada": 4, "acervo_abrir": 15, "picos_por_live": 12},
     "texto": {"nome_canal": "", "marca": "", "idioma": "pt", "tom": "", "regras": "", "tipos": [],
@@ -36,7 +37,7 @@ LIMITES = {"cortes_por_dia": (1, 10), "novos_por_dia": (0, 10), "nota_minima": (
            "dias_novo": (1, 60), "videos_por_rodada": (1, 20), "acervo_abrir": (0, 200), "picos_por_live": (3, 40)}
 TRATAMENTOS = ("longo",)
 # o que o resto do código lê do preset, com os nomes de sempre (config.ler() devolve tudo junto com o global)
-PLANAS = ["preset", "tratamento", "canais", *PADRAO["escolha"], *PADRAO["texto"], "modo_aprovacao"]
+PLANAS = ["preset", "tratamento", *PADRAO["fontes"], *PADRAO["escolha"], *PADRAO["texto"], "modo_aprovacao"]
 CASA = Path.home() / "vnz-cortes"
 
 
@@ -95,10 +96,15 @@ def conferir(texto: str, nome_arquivo: str) -> dict:
     if p["tratamento"] not in TRATAMENTOS:
         raise config.ErroConfig(f"{nome_arquivo}: tratamento precisa ser {' ou '.join(TRATAMENTOS)} "
                                 f"(está {p['tratamento']!r})")
-    canais = p["fontes"]["canais"] or []
-    if not isinstance(canais, list) or not all(isinstance(x, str) and x.startswith("http") for x in canais):
-        raise config.ErroConfig(f"{nome_arquivo}: canais precisa ser uma lista de links (https://...)")
-    p["fontes"]["canais"] = canais
+    for k in ("canais", "links"):
+        lista = p["fontes"][k] or []
+        if not isinstance(lista, list) or not all(isinstance(x, str) and x.startswith("http") for x in lista):
+            raise config.ErroConfig(f"{nome_arquivo}: {k} precisa ser uma lista de links (https://...)")
+        p["fontes"][k] = [x.strip() for x in lista]
+    pastas = p["fontes"]["pastas"] or []
+    if not isinstance(pastas, list) or not all(isinstance(x, str) and x.strip() for x in pastas):
+        raise config.ErroConfig(f"{nome_arquivo}: pastas precisa ser uma lista de caminhos de pasta")
+    p["fontes"]["pastas"] = [x.strip() for x in pastas]
     tx = p["texto"]
     for k, v in tx.items():
         if k == "tipos":
@@ -118,12 +124,19 @@ def ler(arquivo: Path) -> dict:
     return conferir(Path(arquivo).read_text(encoding="utf-8"), Path(arquivo).name)
 
 
-def ativo(onde: Path) -> tuple[dict | None, Path | None]:
-    """O preset ativo e o arquivo dele. (None, None) se não tem nenhum. Mais de um ativo: ErroConfig."""
+def ativos(onde: Path) -> list[tuple[dict, Path]]:
+    """Os presets ligados e os arquivos deles, em ordem alfabética do arquivo. Dois com o mesmo nome: ErroConfig."""
     ligados = [(p, arq) for arq in arquivos(onde) for p in [ler(arq)] if p["ativo"]]
-    if len(ligados) > 1:
-        raise config.ErroConfig("por enquanto só um preset pode ficar ativo de cada vez; desligue (ativo: off) um "
-                                f"destes: {', '.join(arq.name for _, arq in ligados)}")
+    nomes = [p["nome"] for p, _ in ligados]
+    repetidos = sorted({n for n in nomes if nomes.count(n) > 1})
+    if repetidos:
+        raise config.ErroConfig(f"dois presets ativos com o mesmo nome ({', '.join(repetidos)}): troque o nome de um")
+    return ligados
+
+
+def ativo(onde: Path) -> tuple[dict | None, Path | None]:
+    """O primeiro preset ativo (o que o app mostra) e o arquivo dele. (None, None) se não tem nenhum."""
+    ligados = ativos(onde)
     return ligados[0] if ligados else (None, None)
 
 

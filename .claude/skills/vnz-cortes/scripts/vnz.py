@@ -409,7 +409,22 @@ def buscar(a):
 
 
 # =============================================================== preparar (live → candidatos)
+def eh_local(link):
+    """Arquivo do PC (pasta monitorada) em vez de link."""
+    return not re.match(r"https?://", str(link)) and Path(link).is_file()
+
+
+def info_local(arq):
+    """O mesmo formato do info do yt-dlp, pra um vídeo do PC."""
+    arq = Path(arq).resolve()
+    st = arq.stat()
+    return {"id": f"{slug(arq.stem, 30)}-{st.st_size % 1000003:x}", "title": arq.stem, "duration": duracao(arq),
+            "webpage_url": str(arq), "channel": "", "uploader": "", "extractor_key": "local"}
+
+
 def info_video(url):
+    if eh_local(url):
+        return info_local(url)
     r = subprocess.run(ytdlp() + ["--dump-json", "--no-playlist", "--no-warnings", url],
                        capture_output=True, text=True)
     if r.returncode != 0:
@@ -682,7 +697,8 @@ def transcrever_picos(audio, janelas, pasta, idioma):
 def preparar(a):
     garantir_ffmpeg()
     info = info_video(a.link)
-    nome = slug(f"{info.get('channel') or info.get('uploader') or 'live'}-{info.get('id')}")
+    dono = info.get("channel") or info.get("uploader") or ("arquivo" if eh_local(a.link) else "live")
+    nome = slug(f"{dono}-{info.get('id')}")
     pasta = TRABALHO / nome
     pasta.mkdir(parents=True, exist_ok=True)
     usar_preset(pasta, getattr(a, "preset", None))
@@ -695,7 +711,11 @@ def preparar(a):
     if procs:
         print("   baixando o chat do replay e os comentários em paralelo…", flush=True)
     audio = next(iter(pasta.glob("audio.*")), None)
-    if not audio:
+    if not audio and eh_local(a.link):
+        print("1/3 tirando o áudio do arquivo…", flush=True)
+        rodar(["ffmpeg", "-y", "-v", "error", "-i", a.link, "-vn", "-c:a", "aac", "-b:a", "128k", pasta / "audio.m4a"])
+        audio = pasta / "audio.m4a"
+    elif not audio:
         print("1/3 baixando só o áudio…", flush=True)
         rodar(ytdlp() + ["-f", "ba[ext=m4a]/ba/b", "--no-playlist", "--no-warnings", "-q",
                          "-o", pasta / "audio.%(ext)s", a.link])
@@ -1408,6 +1428,11 @@ def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0, tweet=None, 
 
 
 def baixar_trecho(url, s, e, destino):
+    if eh_local(url):
+        print(f"   recortando {hms(s)}–{hms(e)} do arquivo…", flush=True)
+        rodar(["ffmpeg", "-y", "-v", "error", "-ss", f"{s:.2f}", "-t", f"{e - s:.2f}", "-i", url, "-c:v", "libx264",
+               "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-b:a", "192k", destino])
+        return
     print(f"   baixando só {hms(s)}–{hms(e)}…", flush=True)
     # O YouTube às vezes recusa (403) e minutos depois libera o mesmo trecho: espera e tenta de novo.
     for tentativa in range(3):
@@ -1480,7 +1505,8 @@ def escrever_textos(pasta, base, m, info, dur, arquivos):
     """Ficha (.json) e texto dos posts (.txt) do corte. O .txt fica por último: é ele que diz pro postador que o corte
     está pronto, e nessa hora a ficha já precisa estar lá dizendo se falta aprovar."""
     url = info.get("url") or ""
-    fonte = f"{url}{'&' if '?' in url else '?'}t={int(seg(m['inicio']))}s"
+    local = not re.match(r"https?://", url)
+    fonte = url if local else f"{url}{'&' if '?' in url else '?'}t={int(seg(m['inicio']))}s"
     auto = m.get("auto") or {}              # só o modo automático (clipper/) preenche
     ficha = {"id": auto.get("id"), "origem": auto.get("origem", "manual"), "aprovacao": auto.get("aprovacao", "aprovado"),
              "fonte": fonte, "video": info.get("titulo"), "canal": info.get("canal"), "inicio": m["inicio"],
@@ -1488,7 +1514,9 @@ def escrever_textos(pasta, base, m, info, dur, arquivos):
              "porque": m.get("porque", ""), "titulo": m["titulo"], "legenda": m.get("post") or frase(m["titulo"]),
              "hashtags": m.get("hashtags", ""), "criado_em": dt.datetime.now().isoformat(timespec="seconds")}
     (pasta / f"{base}.json").write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")
-    credito = preencher(cfg().get("credito") or "", canal=info.get("canal"), link=fonte, minuto=m["inicio"])
+    # arquivo do PC: sem link pra creditar (e o caminho da sua pasta não vai pro post)
+    credito = "" if local else preencher(cfg().get("credito") or "", canal=info.get("canal"), link=fonte,
+                                         minuto=m["inicio"])
     (pasta / f"{base}.txt").write_text(texto_post(m, credito, arquivos), encoding="utf-8")
 
 

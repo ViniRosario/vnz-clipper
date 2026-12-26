@@ -34,7 +34,7 @@ PADRAO = {
     "estilo": {"layout": "tweet", "template": "", "logo": "", "versao_ig": True, "legenda": True,
                "titulo_na_tela": True, "cortar_silencio": True, "normalizar_audio": True, "marca_dagua": "",
                "desfocar_overlay": True, "capa": "auto"},
-    "publicacao": {"auto_publish": False},
+    "publicacao": {"auto_publish": True},
 }
 SECAO = {folha: secao for secao, d in PADRAO.items() if isinstance(d, dict) for folha in d}
 LIMITES = {"cortes_por_dia": (1, 10), "novos_por_dia": (0, 10), "nota_minima": (0, 100), "max_por_video": (1, 10),

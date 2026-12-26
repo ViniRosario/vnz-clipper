@@ -36,6 +36,8 @@ class TestApp(unittest.TestCase):
                   mock.patch.dict(main.AUTO)):
             p.start()
             self.addCleanup(p.stop)
+        # quase todos os testes partem do modo manual (o padrão novo é automático: tem teste próprio)
+        self.config.write_text("modo: manual\n", encoding="utf-8")
 
     def na_hora(self, quebrada=""):
         """As tarefas rodam na hora e as redes são de mentira. Devolve a lista do que foi "postado"."""
@@ -141,6 +143,10 @@ class TestApp(unittest.TestCase):
         self.assertEqual((a["modo"], a["modo_aprovacao"], a["preset"]), ("automatico", False, "memes"))
         self.assertEqual(preset.read_text(encoding="utf-8"), "publicacao:\n  auto_publish: on   # revisão\n")
         self.assertNotIn("aprovacao", self.config.read_text(encoding="utf-8"))
+
+    def test_sem_config_o_app_mostra_o_modo_automatico(self):
+        self.config.unlink()
+        self.assertEqual(main.ver_automatico()["modo"], "automatico")
 
     def test_config_quebrado_aparece_na_tela_e_nao_derruba_o_app(self):
         self.config.write_text("cortes_por_dia: muitos\n", encoding="utf-8")

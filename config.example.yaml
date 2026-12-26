@@ -3,9 +3,9 @@
 # De onde vêm os vídeos, quantos cortes por dia e se o corte espera aprovação ficam no preset de cada nicho:
 # pasta presets\ (modelo comentado em presets\exemplos\modelo.yaml).
 
-# manual: só roda quando você manda. automatico: a rodada do dia roda sozinha no horário agendado.
-# Dá pra trocar no app, na aba Automático.
-modo: manual
+# automatico: a rodada roda sozinha no horário agendado (busca, escolhe, monta e agenda no Buffer o que estiver
+# aprovado). manual: só roda quando você manda. Dá pra trocar no app, na aba Automático.
+modo: automatico
 
 # Postagem pelo Buffer: no modo automático, o corte aprovado vai sozinho pro próximo horário livre.
 # Dá pra mudar no app, na aba Postagens.

@@ -1,6 +1,8 @@
 # Plano: de "cortes do Coringa" para clipper genérico com presets
 
-Status: aprovado em 2026-12-25. Feito: etapas 1 (motor de presets), 2 (textos e IA do preset), 3 (fontes e fila), 4 (tratamento curto) e 5 (estilo por preset).
+Status: aprovado em 2026-12-25. Feito: etapas 1 (motor de presets), 2 (textos e IA do preset), 3 (fontes e fila), 4 (tratamento curto), 5 (estilo por preset) e a parte dos padrões da 6 (automático por
+padrão e CLAUDE.md, em 2026-12-25). Falta da 6: contas e cadência por preset, espaçamento por conta+rede e limite de
+requisições.
 
 ## 1. Diagnóstico do projeto atual
 
@@ -155,6 +157,7 @@ O `CLAUDE.md` diz hoje: "O modo automático começa em `manual` e com aprovaçã
 pedido novo inverte isso (automático por padrão, revisão opcional por preset). A proposta:
 
 - `modo: automatico` e `auto_publish: true` passam a ser o padrão, e o `CLAUDE.md` é atualizado para dizer isso.
+  (Feito. Config de antes dos presets e config quebrado continuam em manual e com aprovação.)
 - Continua valendo: corte com ficha `pendente` (preset em revisão) nunca é postado sozinho.
 - Sugestão: o preset `lives-coringa` já nasce com `auto_publish: false` até a permissão ser confirmada.
 

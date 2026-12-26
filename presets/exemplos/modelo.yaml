@@ -61,5 +61,6 @@ estilo:
   capa: auto              # quadro da capa: auto (o mais nítido do começo), inicio, ou o segundo (ex.: 2.5)
 
 publicacao:
-  # off = modo revisão: o corte espera você aprovar no app antes de poder ser postado. on = já sai aprovado.
-  auto_publish: off
+  # on = o corte já sai aprovado e vai sozinho pro Buffer. off = modo revisão: espera você aprovar no app.
+  # Conteúdo de terceiros sem permissão confirmada? Deixe off até ter a permissão.
+  auto_publish: on

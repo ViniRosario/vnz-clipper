@@ -11,11 +11,16 @@
 - Cada rede no postador tem `postar(corte, agendar_para=None) -> str`. Mantenha essa interface.
 - Config em dois níveis, lida por `clipper/config.py` (`config.ler()` devolve tudo junto, com os nomes de sempre):
   `config.yaml` (global: modo e postagem; fora do Git; modelo em `config.example.yaml`) e um preset por nicho em
-  `presets/NOME.yaml` (fontes, escolha, aprovação; fora do Git; modelo em `presets/exemplos/modelo.yaml`, validado por
-  `clipper/presets.py`). Chave global nova entra no `GLOBAL` e no `config.example.yaml`; chave de preset entra no
-  `presets.PADRAO` e no `modelo.yaml`. Testes conferem que modelo e padrão são iguais. Nada de canal, nome ou
+  `presets/NOME.yaml` (fontes, tratamento, escolha, texto, estilo, aprovação; fora do Git; modelo em
+  `presets/exemplos/modelo.yaml`, validado por `clipper/presets.py`). Chave global nova entra no `GLOBAL` e no
+  `config.example.yaml`; chave de preset entra no `presets.PADRAO` e no `modelo.yaml`. Testes conferem que modelo e padrão são iguais. Nada de canal, nome ou
   hashtag de criador no código: isso é do preset. Plano da mudança pra app genérico: `docs/plano-generico.md`.
-- O modo automático começa em `manual` e com aprovação ligada. Não mude esses padrões.
+- Padrão: `modo: automatico` e `auto_publish: on` (o corte já sai aprovado). A revisão é por preset
+  (`auto_publish: off`). Não mude esses padrões. Mas o que é inseguro fica em manual e com aprovação: config de antes
+  dos presets (`config.ANTIGOS`, na migração) e config quebrado (`config.SEGURO`, no app). Corte feito à mão só vai
+  sozinho com `postagem_automatica: on` (padrão off).
+- Vários presets podem ficar ativos: `config.ler_todos()` dá uma config por preset e a rodada passa por todos.
+  Cada vídeo do banco é de um preset (coluna `preset`).
 - Banco do automático em `~\vnz-cortes\clipper.db`, fora do OneDrive de propósito. Logs em `~\vnz-cortes\logs`.
 - Testes (na raiz): `app\backend\.venv\Scripts\python -X utf8 -m unittest discover -s tests -t .`. Nenhum teste pode falar
   com o Buffer: use redes de mentira, como em `tests/test_postagem.py`.

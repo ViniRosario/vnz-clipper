@@ -197,9 +197,14 @@ class TestMain(unittest.TestCase):
         return next((self.casa / "logs").glob("*.log")).read_text(encoding="utf-8")
 
     def test_a_rodada_agendada_respeita_o_modo_manual(self):
+        config.mudar({"modo": "manual"})
         self.assertEqual(self.main("--agendado"), 0)
         self.rodada.assert_not_called()
         self.assertIn("modo manual", self.log())
+
+    def test_sem_config_a_rodada_agendada_roda(self):
+        self.assertEqual(self.main("--agendado"), 0)
+        self.rodada.assert_called_once()
 
     def test_a_rodada_agendada_roda_no_modo_automatico(self):
         config.mudar({"modo": "automatico"})

@@ -46,16 +46,19 @@ Fluxo: **pedir no app → skill gera `.mp4` + `.txt` em `PASTA_CORTES\AAAA-MM-DD
 
 ## Modo automático
 
-BUSCAR → ESCOLHER → EDITAR → você aprova no app → POSTAR. Pra ligar:
+BUSCAR → ESCOLHER → EDITAR → POSTAR. Num config novo ele já vem em **Automático** e sem aprovação (o corte vai sozinho
+pro Buffer). Pra rodar todo dia:
 
-1. No app, aba **Automático**: troque pra **Automático** (a aprovação já vem ligada).
+1. No app, aba **Automático**: confira o modo. Quer ver cada corte antes de postar? Ligue a aprovação ali (ou ponha
+   `auto_publish: off` no preset), e o corte espera você aprovar.
 2. Na raiz do repo, agende a rodada no Windows (uma vez só):
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1                # todo dia às 09:00
    powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1 -Hora 07:30    # outro horário
    powershell -ExecutionPolicy Bypass -File scripts\agendar-auto.ps1 -Remover       # para de rodar sozinho
    ```
-3. Todo dia, aprove ou descarte os cortes na mesma aba. O aprovado vai pro próximo horário livre no Buffer.
+3. Preset em revisão: todo dia, aprove ou descarte os cortes na mesma aba. O aprovado vai pro próximo horário livre
+   no Buffer.
 
 A rodada leva de 10 a 30 min e precisa do PC ligado e com você logado; se estava desligado na hora, ela roda quando
 ligar. Depois de agendado no Buffer, o post sai mesmo com o PC desligado. Voltar pra **Manual** faz a rodada parar.
@@ -73,8 +76,11 @@ O modo manual (app e skill) continua igual, e o automático nunca posta um corte
 
 - Os cortes saem na mesma pasta do modo manual, com uma ficha `NN - TITULO.json` (fonte, trecho, nota, legenda,
   aprovação).
-- **Aprovação ligada por padrão**: o corte nasce `pendente` e fica fora da postagem automática e do "Agendar os que
-  faltam do dia" até você aprovar na aba **Automático** do app.
+- **Aprovação por preset**: com `auto_publish: on` (o padrão) o corte já nasce aprovado e vai sozinho pro Buffer. Com
+  `off` (modo revisão) ele nasce `pendente` e fica fora da postagem automática e do "Agendar os que faltam do dia" até
+  você aprovar na aba **Automático** do app.
+- Quem já usava antes dos presets não muda nada ao atualizar: o que faltava no config antigo continua valendo manual e
+  com aprovação. Config quebrado também: o app segue em manual e com aprovação até você corrigir.
 - Corte descartado nunca volta, e a próxima rodada traz outro no lugar.
 - Se um corte não sair, os outros seguem; ele é tentado de novo na próxima rodada, até 3 vezes.
 - Se uma rede falhar, as outras seguem; só ela é tentada de novo na próxima rodada.

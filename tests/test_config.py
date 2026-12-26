@@ -19,14 +19,15 @@ class TestConfig(unittest.TestCase):
 
     def test_sem_arquivo_usa_o_padrao(self):
         c = config.ler(self.arq)
-        self.assertEqual((c["modo"], c["posts_por_dia"], c["preset"]), ("manual", 3, ""))
+        self.assertEqual((c["modo"], c["posts_por_dia"], c["preset"]), ("automatico", 3, ""))
 
     def test_sem_preset_as_chaves_do_preset_valem_o_padrao_e_nao_tem_canal_de_ninguem(self):
         c = config.ler(self.arq)
         self.assertEqual((c["cortes_por_dia"], c["nota_minima"], c["canais"]), (3, 85, []))
 
-    def test_aprovacao_comeca_ligada(self):
-        self.assertIs(config.ler(self.arq)["modo_aprovacao"], True)
+    def test_padrao_e_automatico_sem_aprovacao_e_postagem_de_corte_manual_desligada(self):
+        c = config.ler(self.arq)
+        self.assertEqual((c["modo"], c["modo_aprovacao"], c["postagem_automatica"]), ("automatico", False, False))
 
     def test_arquivo_troca_so_o_que_foi_escrito(self):
         c = self.ler("posts_por_dia: 5\n")
@@ -122,6 +123,14 @@ class TestMigracao(unittest.TestCase):
         self.assertEqual(self.arq.with_name("config.yaml.antes-dos-presets").read_text(encoding="utf-8"), self.ANTIGO)
         self.assertEqual(config.ler(self.arq), c)       # a segunda leitura não migra de novo
 
+    def test_antigo_sem_modo_nem_aprovacao_continua_manual_e_com_aprovacao(self):
+        """Antes o que faltava valia manual e com aprovação: atualizar não pode fazer ninguém postar sozinho."""
+        self.arq.write_text("canais:\n  - https://www.youtube.com/@alguem\ncortes_por_dia: 2\nnovos_por_dia: 1\n",
+                            encoding="utf-8")
+        c = config.ler(self.arq)
+        self.assertEqual((c["modo"], c["modo_aprovacao"]), ("manual", True))
+        self.assertEqual(config.ler(self.arq)["modo"], "manual")     # gravado: vale também na segunda leitura
+
     def test_config_novo_sai_do_modelo_so_com_o_que_mudou(self):
         self.arq.write_text(self.ANTIGO, encoding="utf-8")
         config.ler(self.arq)
@@ -136,7 +145,7 @@ class TestMigracao(unittest.TestCase):
         config.ler(self.arq)
         texto = (self.presets / "principal.yaml").read_text(encoding="utf-8")
         self.assertIn("  canais:\n    - https://www.youtube.com/@alguem\n", texto)
-        self.assertIn("# off = modo revisão", texto)
+        self.assertIn("off = modo revisão", texto)
         self.assertIn("auto_publish: off", texto)
 
     def test_valor_errado_no_antigo_nao_grava_nada(self):

@@ -21,7 +21,7 @@ ARQUIVO = Path(os.getenv("CLIPPER_CONFIG") or RAIZ / "config.yaml")
 MODELO = RAIZ / "config.example.yaml"
 
 GLOBAL = {
-    "modo": "manual",
+    "modo": "automatico",
     "horarios_postagem": "12:00,18:00,21:00",
     "redes": ["tiktok", "instagram", "youtube"],
     "posts_por_dia": 3,
@@ -36,7 +36,9 @@ LIMITES = {"posts_por_dia": (1, 10), "intervalo_h": (0, 12), "variacao_min": (0,
            "validade_dias": (1, 30), "carencia_min": (0, 1440)}
 MODOS = ("manual", "automatico")
 REDES = ("tiktok", "instagram", "youtube")
-PRESET_MIGRADO = "principal"      # nome do preset criado com o que o config.yaml antigo tinha
+PRESET_MIGRADO = "principal"                # nome do preset criado com o que o config.yaml antigo tinha
+ANTIGOS = {"modo": "manual", "modo_aprovacao": True}     # padrões de antes dos presets (até 2026-12-25)
+SEGURO = {"modo": "manual", "modo_aprovacao": True}      # com a config quebrada: nada roda nem posta sozinho
 
 
 class ErroConfig(ValueError):
@@ -134,6 +136,10 @@ def _migrar(arquivo: Path) -> dict:
     antigas = {k: v for k, v in lido.items() if k in presets.PLANAS or k == "tema"}
     if not antigas:
         return _conferir(texto, arquivo)
+    # config de antes dos presets: o que faltava nele valia os padrões de antigamente (manual e com aprovação),
+    # não os de hoje. Sem isso, quem nunca escreveu "modo" passaria a rodar e postar sozinho ao atualizar.
+    lido = {**ANTIGOS, **lido}
+    antigas = {k: v for k, v in lido.items() if k in presets.PLANAS or k == "tema"}
     onde = presets.pasta(arquivo)
     if presets.arquivos(onde):
         raise ErroConfig(f"{arquivo.name}: {', '.join(antigas)} agora fica no preset (pasta presets\\), não aqui")

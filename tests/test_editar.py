@@ -56,6 +56,7 @@ class TestEditar(unittest.TestCase):
                          ["2026-12-17/01 - a-10.mp4", "2026-12-17/01 - a-200.mp4", "2026-12-17/01 - b-50.mp4"])
 
     def test_com_aprovacao_ligada_sai_pendente_e_desligada_sai_aprovado(self):
+        self.cfg["modo_aprovacao"] = True
         self.escolhido("a", 10)
         self.rodar(self.fazer(faltar=["a-10"]))
         self.cfg["modo_aprovacao"] = False

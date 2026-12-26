@@ -465,11 +465,12 @@ def auto_agora():
 
 # =============================================================== modo automático (clipper/)
 def _config() -> tuple[dict, str]:
-    """(config, erro). Com o config.yaml quebrado o app segue com o padrão e mostra o motivo."""
+    """(config, erro). Com o config.yaml quebrado o app segue com o padrão e mostra o motivo, mas em modo manual e
+    com aprovação: o padrão agora é automático, e config quebrada não pode virar postagem sozinha."""
     try:
         return config.ler(), ""
     except (config.ErroConfig, OSError) as e:
-        return dict(config.PADRAO), str(e)
+        return {**config.PADRAO, **config.SEGURO}, str(e)
 
 
 def _rodada_em_andamento() -> bool:

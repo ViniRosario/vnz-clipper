@@ -76,5 +76,5 @@ def editar(cfg: dict, banco: Banco, hoje: date, pasta_cortes: Path, montar: Mont
                 banco.corte_falhou(c["id"], motivo)
                 log(f"não saiu: {c['titulo']} ({motivo})")
         if not ainda & {c["id"] for c in cortes}:
-            limpar(TRABALHO / video["pasta"], "trecho_*.mp4")
+            limpar(TRABALHO / video["pasta"], "trecho_*.mp4", "video.*")
     return not faltou

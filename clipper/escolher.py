@@ -19,19 +19,25 @@ sys.path.insert(0, str(RAIZ / "app" / "backend"))
 from escolha_ia import ErroClaude, escolher_momentos  # noqa: E402
 
 DUR_CORTE = (8, 180)                                # segundos: os mesmos limites do `vnz fazer`
-PEDIR = {"live": 5, "video": 3, "clipe": 1}         # quantos momentos pedir de cada tipo
+PEDIR = {"live": 5, "video": 3, "clipe": 1, "link": 3, "arquivo": 3, "short": 1}   # quantos momentos de cada tipo
+NAO_SERVE = 3                                       # código do `vnz curto` pra vídeo fora da duração ou resolução
 PROGRESSO = re.compile(r"^frame=|speed=|transcrevendo… \d+%")
 TRABALHO = Path.home() / "vnz-cortes" / "trabalho"
 
 Processar = Callable[[dict], tuple]                 # recebe o vídeo, devolve (pasta de trabalho, momentos)
 
 
-def valido(m: dict, v: dict, nota_minima: int) -> bool:
+class NaoServe(Exception):
+    """O vídeo não passou na checagem do tratamento curto: sai da fila sem contar como falha."""
+
+
+def valido(m: dict, v: dict, nota_minima: int, cfg: dict | None = None) -> bool:
     try:
         ini, fim, nota = segundos(m["inicio"]), segundos(m["fim"]), int(m["nota"])
     except (KeyError, TypeError, ValueError):
         return False
-    return (DUR_CORTE[0] <= fim - ini <= DUR_CORTE[1] and 0 <= ini and fim <= v["duracao"] + 2
+    limites = (cfg["duracao_min"] - 1, cfg["duracao_max"] + 2) if buscar.eh_curto(cfg) else DUR_CORTE
+    return (limites[0] <= fim - ini <= limites[1] and 0 <= ini and (fim <= v["duracao"] + 2 or not v["duracao"])
             and nota >= nota_minima and bool(m.get("titulo")))
 
 
@@ -54,19 +60,32 @@ def limpar(pasta: Path, *padroes: str) -> None:
 
 
 def processador(cfg: dict, banco: Banco, pasta_cortes: Path, log) -> Processar:
-    """O processar de verdade: baixa o áudio, transcreve (só os picos, em live longa) e pergunta ao Claude."""
-    from tarefas import rodar_skill
+    """O processar de verdade: baixa o áudio, transcreve (só os picos, em live longa) e pergunta ao Claude. No
+    tratamento curto baixa o vídeo inteiro, confere e pede só título, post e nota."""
+    from tarefas import ErroSkill, rodar_skill
 
     def processar(v: dict) -> tuple[str, list[dict]]:
-        saida = rodar_skill(saida_no_log(log), "preparar", v["url"], "--picos", str(cfg["picos_por_live"]),
-                            "--preset", str(presets.gravar_para_skill(cfg)))
+        preset = str(presets.gravar_para_skill(cfg))
+        if buscar.eh_curto(cfg):
+            try:
+                saida = rodar_skill(saida_no_log(log), "curto", v["url"], "--preset", preset)
+            except ErroSkill as e:
+                motivo = re.search(r"NÃO SERVE: (.+)", e.saida or "")
+                if e.codigo == NAO_SERVE and motivo:
+                    raise NaoServe(motivo.group(1).strip()) from e
+                raise
+        else:
+            saida = rodar_skill(saida_no_log(log), "preparar", v["url"], "--picos", str(cfg["picos_por_live"]),
+                                "--preset", preset)
         m = re.search(r"trabalho[\\/]([^\\/\r\n]+)[\\/]candidatos\.txt", saida)
         if not m:
             raise RuntimeError("não achei a pasta de trabalho na saída do preparar")
         usados = [c["titulo"] for s in ("escolhido", "reserva") for c in banco.cortes(s)]
         pasta = TRABALHO / m.group(1)
-        momentos = escolher_momentos(pasta, PEDIR[v["tipo"]], pasta_cortes, log, usados, cfg["nota_minima"])
+        momentos = escolher_momentos(pasta, PEDIR.get(v["tipo"], 3), pasta_cortes, log, usados, cfg["nota_minima"])
         limpar(pasta, "audio.*", "chat.*")          # uma live de 10 h ocupa mais de 600 MB
+        if not momentos:
+            limpar(pasta, "video.*")                # curto sem nota: o vídeo baixado não vai servir pra nada
         return pasta.name, momentos
 
     return processar
@@ -110,6 +129,10 @@ def escolher(cfg: dict, banco: Banco, hoje: date, processar: Processar, log=prin
                 pasta, momentos = processar(v)
             except ErroClaude:
                 raise                               # sem o Claude nenhum vídeo vai dar certo: para a rodada
+            except NaoServe as e:
+                banco.marcar(v["id"], "bloqueado", f"não serve: {e}")
+                log(f"esse não serve ({e}); sigo com o próximo")
+                continue
             except Exception as e:
                 if buscar.TEMPORARIO.search(str(e)):
                     banco.adiar(v["id"], str(e)[:250])
@@ -119,7 +142,7 @@ def escolher(cfg: dict, banco: Banco, hoje: date, processar: Processar, log=prin
                 banco.falhou(v["id"], str(e)[:250])
                 log(f"deu erro nesse vídeo, sigo com o próximo: {e}")
                 continue
-            bons = [m for m in momentos if valido(m, v, cfg["nota_minima"])]
+            bons = [m for m in momentos if valido(m, v, cfg["nota_minima"], cfg)]
             guardados = banco.guardar_momentos(v["id"], bons)
             banco.processado(v["id"], pasta)
             log(f"{len(guardados)} momento(s) com nota {cfg['nota_minima']} ou mais")

@@ -120,7 +120,8 @@ def novo(p: PedidoNovo):
 
     def trabalho(t: Tarefa):
         t.etapa = "baixando e transcrevendo"
-        saida = rodar_skill(t, "preparar", p.link.strip(), *_preset_da_skill())
+        curto = _config()[0].get("tratamento") == "curto"     # meme/clipe: vai inteiro, mantendo o timing
+        saida = rodar_skill(t, "curto" if curto else "preparar", p.link.strip(), *_preset_da_skill())
         m = re.search(r"trabalho[\\/]([^\\/\r\n]+)[\\/]candidatos\.txt", saida)
         if not m:
             raise RuntimeError("Não achei a pasta de trabalho na saída do preparar.")

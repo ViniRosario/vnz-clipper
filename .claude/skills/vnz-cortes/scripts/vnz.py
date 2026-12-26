@@ -694,6 +694,87 @@ def transcrever_picos(audio, janelas, pasta, idioma):
     return palavras
 
 
+NAO_SERVE = 3          # código de saída do `curto` quando o vídeo não passa na checagem (não adianta tentar de novo)
+
+
+def nao_serve(motivo):
+    print(f"NÃO SERVE: {motivo}", flush=True)
+    sys.exit(NAO_SERVE)
+
+
+def sondar(arq):
+    """Largura, altura e se tem áudio, pelo ffprobe."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height", "-of", "json",
+                        str(arq)], capture_output=True, text=True)
+    try:
+        streams = json.loads(r.stdout or "{}").get("streams") or []
+    except ValueError:
+        streams = []
+    v = next((s for s in streams if s.get("codec_type") == "video" and s.get("width")), None)
+    return {"largura": v["width"] if v else 0, "altura": v["height"] if v else 0,
+            "tem_audio": any(s.get("codec_type") == "audio" for s in streams)}
+
+
+def checar_curto(dur, sonda, c):
+    """O motivo pra recusar um vídeo do tratamento curto, ou "" se ele serve."""
+    dmin, dmax, amin = c.get("duracao_min") or 3, c.get("duracao_max") or 90, c.get("altura_min") or 0
+    if not sonda["altura"]:
+        return "não achei imagem no arquivo"
+    if not dmin <= dur <= dmax:
+        return f"tem {dur:.0f}s; o preset aceita de {dmin} a {dmax}s"
+    lado = min(sonda["largura"], sonda["altura"])        # vertical ou deitado, o lado menor é a "resolução"
+    if lado < amin:
+        return f"resolução baixa ({sonda['largura']}x{sonda['altura']}; o preset pede {amin}p ou mais)"
+    return ""
+
+
+def curto(a):
+    """Tratamento curto (memes, clipes): o vídeo vai inteiro. Baixa (ou usa o arquivo do PC), confere duração,
+    resolução e imagem, transcreve tudo e deixa o candidatos.txt pro título e o post. Não acha momento nenhum."""
+    garantir_ffmpeg()
+    info = info_video(a.link)
+    dono = info.get("channel") or info.get("uploader") or ("arquivo" if eh_local(a.link) else "video")
+    nome = slug(f"curto-{dono}-{info.get('id')}")
+    pasta = TRABALHO / nome
+    pasta.mkdir(parents=True, exist_ok=True)
+    usar_preset(pasta, getattr(a, "preset", None))
+    c = cfg()
+    dur = info.get("duration") or 0
+    print(f"Vídeo curto: {info.get('title')}  ({dur:.0f}s)\nNOME: {nome}", flush=True)
+    if dur and not (c.get("duracao_min") or 3) <= dur <= (c.get("duracao_max") or 90):
+        nao_serve(f"tem {dur:.0f}s; o preset aceita de {c.get('duracao_min') or 3} a {c.get('duracao_max') or 90}s")
+    if eh_local(a.link):
+        video = Path(a.link).resolve()
+    else:
+        video = next(iter(pasta.glob("video.*")), None)
+        if not video or duracao(video) < 0.5:
+            print("1/2 baixando o vídeo inteiro…", flush=True)
+            rodar(ytdlp() + ["-f", "bv*[height<=1920]+ba/b", "--merge-output-format", "mp4", "--no-playlist",
+                             "--no-warnings", "-q", "-o", pasta / "video.%(ext)s", a.link])
+            video = next(iter(pasta.glob("video.*")))
+    dur = duracao(video)
+    sonda = sondar(video)
+    motivo = checar_curto(dur, sonda, c)
+    if motivo:
+        nao_serve(motivo)
+    (pasta / "info.json").write_text(json.dumps({
+        "url": info.get("webpage_url") or a.link, "arquivo": str(video), "titulo": info.get("title"),
+        "canal": info.get("channel") or info.get("uploader"), "id": info.get("id"), "duracao": dur, "curto": True,
+        **sonda}, ensure_ascii=False, indent=2), encoding="utf-8")
+    trans = pasta / "transcricao.json"
+    if sonda["tem_audio"] and not trans.exists():
+        print("2/2 transcrevendo…", flush=True)
+        trans.write_text(json.dumps(whisper(video, a.idioma or c["idioma"]), ensure_ascii=False), encoding="utf-8")
+    palavras = [tuple(x) for x in json.loads(trans.read_text(encoding="utf-8"))] if trans.exists() else []
+    fala = "\n".join(f"[{hms(s)}] {txt}" for s, _, txt in frases(palavras)) or "(sem fala: só imagem e som)"
+    (pasta / "candidatos.txt").write_text(
+        f"VÍDEO CURTO: vai INTEIRO, sem cortar nada (00:00:00 até {hms(dur)}, {dur:.1f}s).\n"
+        f"Título original: {info.get('title') or '-'}\nCanal: {dono}\n"
+        f"Imagem: {sonda['largura']}x{sonda['altura']}{'' if sonda['tem_audio'] else ', sem áudio'}\n\n"
+        f"FALA:\n{fala}\n", encoding="utf-8")
+    print(f"\nPRONTO PRA ESCOLHER\nLeia: {pasta / 'candidatos.txt'}\nEscreva: {pasta / 'momentos.json'}", flush=True)
+
+
 def preparar(a):
     garantir_ffmpeg()
     info = info_video(a.link)
@@ -1120,9 +1201,14 @@ def filtro_layout(W, H, rosto, entrada="[0:v]", saida="[base]"):
     if rosto is None:
         # sem câmera: jogo grande no meio (cortando as bordas) sobre o próprio jogo desfocado
         gh = 1020
+        if W and H and W / H < L / gh:
+            # vídeo em pé ou quase quadrado (meme, Shorts): inteiro, sem cortar as bordas, o mais alto que couber
+            fh = _par(min(1500, H * L / W))
+            fg = f"[b]scale=-2:{fh}[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2-60"
+        else:
+            fg = f"[b]scale=-2:{gh},crop={L}:{gh}[fg];[bg][fg]overlay=0:(H-h)/2-60"
         return (f"{entrada}split=2[a][b];[a]scale={L}:{A}:force_original_aspect_ratio=increase,crop={L}:{A},"
-                f"boxblur=28:2,eq=brightness=-0.12[bg];"
-                f"[b]scale=-2:{gh},crop={L}:{gh}[fg];[bg][fg]overlay=0:(H-h)/2-60,setsar=1{saida}"), 1430, Y_TITULO
+                f"boxblur=28:2,eq=brightness=-0.12[bg];{fg},setsar=1{saida}"), 1430, Y_TITULO
     fx, fy, fw, fh = rosto
     cw = min(W, max(fw * 3.4, 220))
     ch = cw * CAM_H / L
@@ -1506,7 +1592,7 @@ def escrever_textos(pasta, base, m, info, dur, arquivos):
     está pronto, e nessa hora a ficha já precisa estar lá dizendo se falta aprovar."""
     url = info.get("url") or ""
     local = not re.match(r"https?://", url)
-    fonte = url if local else f"{url}{'&' if '?' in url else '?'}t={int(seg(m['inicio']))}s"
+    fonte = url if local or info.get("curto") else f"{url}{'&' if '?' in url else '?'}t={int(seg(m['inicio']))}s"
     auto = m.get("auto") or {}              # só o modo automático (clipper/) preenche
     ficha = {"id": auto.get("id"), "origem": auto.get("origem", "manual"), "aprovacao": auto.get("aprovacao", "aprovado"),
              "fonte": fonte, "video": info.get("titulo"), "canal": info.get("canal"), "inicio": m["inicio"],
@@ -1627,11 +1713,15 @@ def fazer(a):
     versao_ig = estilo == "tweet" and c.get("versao_ig", True)
     fonte_tw = fontes_tweet(pasta / "fontes") if estilo == "tweet" else None
     so = {int(x) for x in re.findall(r"\d+", getattr(a, "so", None) or "")}   # --so 3  ou  --so 1,3
+    inteiro = bool(info.get("curto"))           # tratamento curto: vai inteiro, sem gancho, congela nem corte seco
     falhas = []
     for i, m in enumerate(escolhidos, 1):
         if so and i not in so:
             continue
         s, e = seg(m["inicio"]), seg(m["fim"])
+        if inteiro:
+            s, e = 0.0, float(info.get("duracao") or e)
+            m = {**m, "gancho": None, "congela": None}
         g = m.get("gancho") or {}
         gs, ge = (seg(g["inicio"]), seg(g["fim"])) if g.get("inicio") and g.get("fim") else (None, None)
         if gs is not None and (ge - gs > 3.5 or ge <= gs):
@@ -1639,11 +1729,13 @@ def fazer(a):
         ini_dl = min(s, gs if gs is not None else s) - 1.5
         fim_dl = max(e, ge if ge is not None else e) + 2.0
         ini_dl = max(0, ini_dl)
+        if inteiro:
+            ini_dl, fim_dl = 0.0, e
         print(f"\n[{i}/{len(escolhidos)}] {m['titulo']}")
         bruto = pasta / nome_trecho(ini_dl, fim_dl)
         if not bruto.exists() or duracao(bruto) < 1:
             try:
-                baixar_trecho(info["url"], ini_dl, fim_dl, str(bruto))
+                baixar_trecho(info.get("arquivo") or info["url"], ini_dl, fim_dl, str(bruto))
             except (subprocess.CalledProcessError, SystemExit):
                 bruto.unlink(missing_ok=True)          # pedaço quebrado: na próxima vez baixa do zero
                 print("   ✗ não consegui baixar esse trecho. Pulei e sigo com os outros.", flush=True)
@@ -1653,7 +1745,7 @@ def fazer(a):
         print("   ouvindo o trecho pra legenda exata…", flush=True)
         palavras = ouvir_legenda(bruto, m.get("destaques") or [])
         db, passo = db_janelas(bruto)
-        segmentos = cortes_secos(palavras, s - off, e - off, db, passo)
+        segmentos = [(0.0, duracao(bruto))] if inteiro else cortes_secos(palavras, s - off, e - off, db, passo)
         flash = 0
         if gs is not None:
             segmentos = [(gs - off, ge - off)] + segmentos
@@ -1939,6 +2031,11 @@ def main():
     p.add_argument("--picos", type=int, help="em live longa, transcreve só os N picos (volume, chat, comentários, "
                                              "mais repetidos) em vez da live inteira")
     p.set_defaults(f=preparar)
+    p = sub.add_parser("curto", help="vídeo curto (meme, clipe) que vai inteiro: confere, transcreve e prepara")
+    p.add_argument("link")
+    p.add_argument("--idioma")
+    p.add_argument("--preset", help="preset.json do nicho (duração e resolução aceitas vêm dele)")
+    p.set_defaults(f=curto)
     p = sub.add_parser("escolher")
     p.add_argument("nome")
     p.add_argument("--manter", type=int, default=3)

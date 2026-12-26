@@ -78,6 +78,10 @@ Quando aparecer **TUDO PRONTO**, diga onde os vídeos vão ser salvos.
    (a plateia reagiu); `[CITADO Nx]` esse minuto foi citado nos comentários do vídeo. O cabeçalho de cada trecho
    mostra o ritmo do chat e quanto o trecho é "mais repetido" no YouTube. **Peso alto pra `[CHAT x3]`+ e `[CITADO]`.**
    Vídeo longo (3 h+) com pressa: `preparar LINK --picos 12` transcreve só os 12 picos (minutos em vez de horas).
+   Preset com `tratamento: curto` (memes, clipes): use `curto LINK --preset ARQUIVO` no lugar do `preparar`. O vídeo
+   vai inteiro: o momento é um só, de `00:00:00` até o fim, e você só escreve título, post, hashtags e nota (sem
+   gancho nem congela; o `fazer` não corta silêncio, pra não estragar o timing da piada). Saída "NÃO SERVE: ..." =
+   duração ou resolução fora do preset: pule o vídeo. Arquivo do PC também vale no lugar do link.
    Nesse modo não existe `blocos/`: se o Vini quiser o vídeo inteiro, rode sem `--picos`.
 3. Escreva `momentos.json` na mesma pasta com uns 2 momentos a mais do que o pedido (formato abaixo).
 4. `escolher NOME --manter N` (fica só com nota 85+; `--nota-min 75` baixa o corte se o Vini ou o preset pedir) →

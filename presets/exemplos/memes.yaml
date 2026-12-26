@@ -1,0 +1,34 @@
+# Exemplo: memes e vídeos curtos engraçados (vão inteiros, mantendo o timing).
+# Pra usar: copie pra presets\memes.yaml e ponha as suas fontes. Conteúdo de outra pessoa sem permissão pode dar
+# strike: prefira fontes com autorização ou feitas por você. Por isso começa em modo revisão.
+
+nome: memes
+ativo: on
+tratamento: curto
+
+fontes:
+  canais: []
+  links: []
+  pastas: []              # ex.: - D:\Memes\entrada
+
+escolha:
+  cortes_por_dia: 4
+  novos_por_dia: 4
+  nota_minima: 70
+  videos_por_rodada: 10
+  duracao_min: 4
+  duracao_max: 60
+  altura_min: 480
+
+texto:
+  tom: "engraçado e casual, gíria leve, frase curta; nunca explique a piada"
+  tipos: [meme, react, fail, animal, situação do dia a dia]
+  hashtags_base: "#memes #humor"
+  credito: "🎥 Créditos: {canal} — {link}"
+  regras: |
+    O vídeo vai inteiro: o título não pode entregar o final da piada.
+    Título no estilo "quando você..." ou uma reação curta funciona bem.
+    Nota baixa pra meme que precisa de contexto de fora ou que só funciona em outra língua.
+
+publicacao:
+  auto_publish: off

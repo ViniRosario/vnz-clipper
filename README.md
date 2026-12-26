@@ -89,6 +89,9 @@ O modo manual (app e skill) continua igual, e o automático nunca posta um corte
   (`auto_publish: off` = modo revisão). Modelo comentado em `presets\exemplos\modelo.yaml`; o do Coringa em
   `presets\exemplos\lives-coringa.yaml`. Vários presets podem ficar ativos: cada um tem a própria cota do dia.
 - Vídeo ou corte que falha espera 5 min, 30 min e 2 h antes de tentar de novo; na 3ª falha sai da fila.
+- `tratamento: curto` (memes, clipes): o vídeo vai inteiro, sem corte seco nem gancho, mantendo o timing. Antes confere
+  duração (`duracao_min`/`duracao_max`) e resolução (`altura_min`); o que não serve sai da fila. Exemplo em
+  `presets\exemplos\memes.yaml`.
 - O que vale pra todos (modo, horários de postagem, redes) fica no `config.yaml`: o app cria na primeira mudança, ou
   `copy config.example.yaml config.yaml`. Um `config.yaml` de antes dos presets vira `presets\principal.yaml` sozinho
   (o antigo fica em `config.yaml.antes-dos-presets`).

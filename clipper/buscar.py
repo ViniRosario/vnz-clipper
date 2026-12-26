@@ -22,7 +22,7 @@ from .banco import Banco, id_da_url, na_vez
 
 AMBIENTE = Path.home() / "vnz-cortes" / "ambiente" / "Scripts"      # o yt-dlp da skill
 CAMPOS = "%(.{id,title,view_count,duration,timestamp,live_status,url})j"
-DUR_MIN = {"live": 180, "video": 180, "clipe": 15, "link": 60, "arquivo": 60}
+DUR_MIN = {"live": 180, "video": 180, "clipe": 15, "link": 60, "arquivo": 60, "short": 1}
 EXTENSOES = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 SEMPRE_NOVO = ("link", "arquivo")           # você pôs lá de propósito: não importa a data
 COPIANDO_S = 60                             # arquivo mexido há menos que isso ainda pode estar sendo copiado
@@ -51,13 +51,27 @@ def _erro(texto: str) -> str:
     return (linhas[-1] if linhas else "o yt-dlp não respondeu nada")[:250]
 
 
-def _abas(canal: str) -> list[tuple[str, str, list]]:
+def _abas(canal: str, curto: bool = False) -> list[tuple[str, str, list]]:
     canal = canal.rstrip("/")
     if "twitch.tv" in canal:
         return [("clipe", f"{canal}/clips?filter=clips&range=all", ["--playlist-end", str(CLIPES)])]
     # sem lang=pt aqui: com os títulos em português o yt-dlp lê "2,9 mi de visualizações" como 29 e perde a data
     datas = ["--extractor-args", "youtubetab:approximate_date"]
+    if curto:                                   # memes: Shorts e vídeos curtos; live não serve
+        return [("short", f"{canal}/shorts", datas), ("video", f"{canal}/videos", datas)]
     return [("live", f"{canal}/streams", datas), ("video", f"{canal}/videos", datas)]
+
+
+def eh_curto(cfg: dict | None) -> bool:
+    return bool(cfg) and cfg.get("tratamento") == "curto"
+
+
+def cabe(dur: float, tipo: str, cfg: dict | None = None) -> bool:
+    """No tratamento curto o vídeo vai inteiro: precisa estar entre duracao_min e duracao_max do preset (a lista
+    do Shorts às vezes vem sem duração: aí deixa passar e a skill confere). No longo, um mínimo por tipo."""
+    if eh_curto(cfg):
+        return not dur and tipo == "short" or cfg["duracao_min"] <= dur <= cfg["duracao_max"]
+    return dur >= DUR_MIN[tipo]
 
 
 def ffprobe() -> str:
@@ -86,7 +100,7 @@ def id_arquivo(arq: Path) -> str:
     return f"arq-{h.hexdigest()[:16]}"
 
 
-def listar_pastas(pastas: list[str], banco: Banco, log, duracao=duracao_arquivo) -> list[dict]:
+def listar_pastas(pastas: list[str], banco: Banco, log, duracao=duracao_arquivo, cfg: dict | None = None) -> list[dict]:
     """Vídeos novos das pastas monitoradas. Os já conhecidos (mesmo conteúdo) ficam de fora."""
     out = {}
     for pasta in pastas:
@@ -107,10 +121,10 @@ def listar_pastas(pastas: list[str], banco: Banco, log, duracao=duracao_arquivo)
                 continue
             out[vid] = {"id": vid, "tipo": "arquivo", "url": str(arq.resolve()), "titulo": arq.stem, "views": 0,
                         "duracao": duracao(arq), "publicado": datetime.fromtimestamp(arq.stat().st_mtime).date().isoformat()}
-    return [v for v in out.values() if v["duracao"] >= DUR_MIN["arquivo"]]
+    return [v for v in out.values() if cabe(v["duracao"], "arquivo", cfg)]
 
 
-def listar_links(links: list[str], banco: Banco, log, rodar: Ytdlp) -> list[dict]:
+def listar_links(links: list[str], banco: Banco, log, rodar: Ytdlp, cfg: dict | None = None) -> list[dict]:
     """Links soltos que ainda não estão no banco (cada um é aberto uma vez só, pra saber título e duração)."""
     out = []
     for link in links:
@@ -128,13 +142,13 @@ def listar_links(links: list[str], banco: Banco, log, rodar: Ytdlp) -> list[dict
         out.append({"id": id_da_url(link), "tipo": "link", "url": link, "titulo": (i.get("title") or "").strip(),
                     "views": i.get("view_count") or 0, "duracao": i.get("duration") or 0,
                     "publicado": f"{d[:4]}-{d[4:6]}-{d[6:]}" if d else None})
-    return [v for v in out if v["duracao"] >= DUR_MIN["link"]]
+    return [v for v in out if cabe(v["duracao"], "link", cfg)]
 
 
-def listar(canais: list[str], log, rodar: Ytdlp) -> list[dict]:
+def listar(canais: list[str], log, rodar: Ytdlp, cfg: dict | None = None) -> list[dict]:
     videos, erros = {}, []
     for canal in canais:
-        for tipo, url, extra in _abas(canal):
+        for tipo, url, extra in _abas(canal, eh_curto(cfg)):
             codigo, saida, erro = rodar(["--flat-playlist", "--print", CAMPOS, *extra, url])
             linhas = [json.loads(x) for x in saida.splitlines() if x.startswith("{")]
             if codigo and not linhas:
@@ -144,13 +158,13 @@ def listar(canais: list[str], log, rodar: Ytdlp) -> list[dict]:
             for v in linhas:
                 if v.get("live_status") in ("is_live", "is_upcoming", "post_live"):
                     continue
-                if (v.get("duration") or 0) < DUR_MIN[tipo] or FORA.search(v.get("title") or ""):
+                if not cabe(v.get("duration") or 0, tipo, cfg) or FORA.search(v.get("title") or ""):
                     continue
                 quando = v.get("timestamp")
                 link = v.get("url") or f"https://www.youtube.com/watch?v={v['id']}"
                 videos[id_da_url(link)] = {
                     "id": id_da_url(link), "tipo": tipo, "url": link, "titulo": (v.get("title") or "").strip(),
-                    "views": v.get("view_count") or 0, "duracao": v["duration"],
+                    "views": v.get("view_count") or 0, "duracao": v.get("duration") or 0,
                     "publicado": datetime.fromtimestamp(quando, timezone.utc).date().isoformat() if quando else None}
     if not videos and erros:
         raise RuntimeError(f"não consegui listar nenhum canal: {erros[-1]}")
@@ -183,9 +197,9 @@ def _abrir(banco: Banco, v: dict, log, rodar: Ytdlp) -> bool:
 def atualizar(cfg: dict, banco: Banco, hoje: date, log=print, rodar: Ytdlp = ytdlp,
               duracao=duracao_arquivo) -> None:
     preset = cfg.get("preset") or ""
-    videos = listar(cfg["canais"], log, rodar) if cfg.get("canais") else []
-    soltos = listar_links(cfg.get("links") or [], banco, log, rodar) + listar_pastas(cfg.get("pastas") or [], banco,
-                                                                                   log, duracao)
+    videos = listar(cfg["canais"], log, rodar, cfg) if cfg.get("canais") else []
+    soltos = (listar_links(cfg.get("links") or [], banco, log, rodar, cfg)
+              + listar_pastas(cfg.get("pastas") or [], banco, log, duracao, cfg))
     if not videos and not soltos and not cfg.get("links") and not cfg.get("pastas") and not cfg.get("canais"):
         log("esse preset não tem nenhuma fonte (canais, links ou pastas)")
     banco.salvar_lista(videos + soltos, preset)
@@ -204,7 +218,7 @@ def eh_novo(v: dict, cfg: dict, hoje: date) -> bool:
     if v["tipo"] in SEMPRE_NOVO:
         return True
     limite = (hoje - timedelta(days=cfg["dias_novo"])).isoformat()
-    return v["tipo"] != "clipe" and (v["publicado"] or "") >= limite
+    return (v["tipo"] != "clipe" or eh_curto(cfg)) and (v["publicado"] or "") >= limite
 
 
 def da_fila(banco: Banco, cfg: dict) -> list[dict]:

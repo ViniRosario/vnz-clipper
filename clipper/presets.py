@@ -27,15 +27,17 @@ PADRAO = {
     "tratamento": "longo",
     "fontes": {"canais": [], "links": [], "pastas": []},
     "escolha": {"tema": "", "cortes_por_dia": 3, "novos_por_dia": 2, "nota_minima": 85, "max_por_video": 2,
-                "dias_novo": 7, "videos_por_rodada": 4, "acervo_abrir": 15, "picos_por_live": 12},
+                "dias_novo": 7, "videos_por_rodada": 4, "acervo_abrir": 15, "picos_por_live": 12,
+                "duracao_min": 3, "duracao_max": 90, "altura_min": 360},
     "texto": {"nome_canal": "", "marca": "", "idioma": "pt", "tom": "", "regras": "", "tipos": [],
               "hashtags_base": "", "credito": "🎥 Créditos: {canal} — {link}", "rodape": "", "vocabulario": ""},
     "publicacao": {"auto_publish": False},
 }
 SECAO = {folha: secao for secao, d in PADRAO.items() if isinstance(d, dict) for folha in d}
 LIMITES = {"cortes_por_dia": (1, 10), "novos_por_dia": (0, 10), "nota_minima": (0, 100), "max_por_video": (1, 10),
-           "dias_novo": (1, 60), "videos_por_rodada": (1, 20), "acervo_abrir": (0, 200), "picos_por_live": (3, 40)}
-TRATAMENTOS = ("longo",)
+           "dias_novo": (1, 60), "videos_por_rodada": (1, 20), "acervo_abrir": (0, 200), "picos_por_live": (3, 40),
+           "duracao_min": (1, 600), "duracao_max": (2, 600), "altura_min": (0, 2160)}
+TRATAMENTOS = ("longo", "curto")
 # o que o resto do código lê do preset, com os nomes de sempre (config.ler() devolve tudo junto com o global)
 PLANAS = ["preset", "tratamento", *PADRAO["fontes"], *PADRAO["escolha"], *PADRAO["texto"], "modo_aprovacao"]
 CASA = Path.home() / "vnz-cortes"
@@ -86,6 +88,9 @@ def conferir(texto: str, nome_arquivo: str) -> dict:
         if isinstance(e[k], bool) or not isinstance(e[k], int) or not mini <= e[k] <= maxi:
             raise config.ErroConfig(f"{nome_arquivo}: {k} precisa ser um número inteiro de {mini} a {maxi} "
                                     f"(está {e[k]!r})")
+    if e["duracao_min"] >= e["duracao_max"]:
+        raise config.ErroConfig(f"{nome_arquivo}: duracao_min ({e['duracao_min']}) precisa ser menor que duracao_max "
+                                f"({e['duracao_max']})")
     if e["novos_por_dia"] > e["cortes_por_dia"]:
         raise config.ErroConfig(f"{nome_arquivo}: novos_por_dia ({e['novos_por_dia']}) não pode passar de "
                                 f"cortes_por_dia ({e['cortes_por_dia']})")
@@ -150,7 +155,8 @@ def achatar(p: dict) -> dict:
 PARA_SKILL = {"nome_canal": "nome_canal", "marca": "marca", "idioma": "idioma", "vocabulario": "vocabulario",
               "hashtags_base": "hashtags_padrao", "credito": "credito", "rodape": "rodape", "tom": "tom",
               "regras": "regras", "tipos": "tipos", "canais": "canais", "nota_minima": "nota_minima",
-              "preset": "preset"}
+              "preset": "preset", "tratamento": "tratamento", "duracao_min": "duracao_min",
+              "duracao_max": "duracao_max", "altura_min": "altura_min"}
 
 
 def para_skill(cfg: dict) -> dict:

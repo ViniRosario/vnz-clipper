@@ -62,6 +62,18 @@ def regras_do_nicho(preset: dict) -> str:
     return "\n".join(partes)
 
 
+def _ler_info(pasta_trabalho: Path) -> dict:
+    try:
+        return json.loads((pasta_trabalho / "info.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _hms(s: float) -> str:
+    s = int(round(s))
+    return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
 def _json_da_resposta(texto: str):
     t = re.sub(r"```(json)?", "", texto)
     ini, fim = t.find("["), t.rfind("]")
@@ -104,7 +116,21 @@ def escolher_momentos(pasta_trabalho: Path, quantos: int, pasta_cortes: Path, lo
         f"Responda SOMENTE com a lista JSON no formato do momentos.json, sem "
         f"nenhum texto antes ou depois. Não use ferramentas."
     )
-    log(f"pedindo {pedido} momentos ao Claude…")
+    info = _ler_info(pasta_trabalho)
+    if info.get("curto"):                       # tratamento curto: o vídeo vai inteiro, só falta título, post e nota
+        pedido, fim = 1, _hms(info.get("duracao") or 0)
+        instrucao = (
+            f"Você é a parte criativa da skill vnz-cortes descrita acima. O vídeo dos CANDIDATOS é CURTO e vai "
+            f"INTEIRO, sem cortar nada: não procure momentos. Devolva uma lista JSON com UM objeto no formato do "
+            f"momentos.json, com 'inicio' \"00:00:00\" e 'fim' \"{fim}\", e escreva 'titulo', 'post', 'hashtags', "
+            f"'destaques' e 'porque' seguindo as REGRAS GERAIS ('Títulos' e as regras do 'post') e as REGRAS DO "
+            f"NICHO. O título é frase normal (só a 1ª letra maiúscula), até ~45 letras, e não entrega o final. Use "
+            f"'tipo' com um destes: {', '.join(tipos)}. Não escreva 'gancho', 'comentarios' nem 'congela'. A 'nota' "
+            f"(0 a 100) diz se vale postar: graça ou interesse, se entende sem contexto de fora, se não repete o que "
+            f"já foi postado. Se a nota ficar abaixo de {nota}, devolva []. Responda SOMENTE com a lista JSON, sem "
+            f"nenhum texto antes ou depois. Não use ferramentas."
+        )
+    log(f"pedindo {pedido} momento(s) ao Claude…")
     # sem ferramentas nem conectores: os candidatos trazem comentários de estranhos, e a resposta vira legenda pública
     r = subprocess.run([claude, "-p", instrucao, "--output-format", "text", "--tools", "", "--strict-mcp-config"],
                        input=contexto, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=900,
@@ -117,6 +143,8 @@ def escolher_momentos(pasta_trabalho: Path, quantos: int, pasta_cortes: Path, lo
             raise RuntimeError("a transcrição desse vídeo não coube no pedido ao Claude")
         raise ErroClaude(f"Claude Code falhou: {msg[0]}")
     momentos = _json_da_resposta(r.stdout)
+    if info.get("curto"):                       # o trecho é o vídeo inteiro, diga o Claude o que disser
+        momentos = [{**m, "inicio": "00:00:00", "fim": fim} for m in momentos[:1] if isinstance(m, dict)]
     momentos = [m for m in momentos if isinstance(m, dict) and m.get("inicio") and m.get("fim") and m.get("titulo")]
     momentos.sort(key=lambda m: -int(m.get("nota") or 0))
     (pasta_trabalho / "momentos.json").write_text(json.dumps(momentos, ensure_ascii=False, indent=2),

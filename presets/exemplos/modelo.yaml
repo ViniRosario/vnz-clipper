@@ -5,6 +5,7 @@
 nome: ""                  # vazio = o nome do arquivo
 ativo: on                 # off = a rodada ignora este preset
 tratamento: longo         # longo = acha os melhores momentos de vídeos compridos (lives, podcasts)
+                          # curto = o vídeo já é curto (meme, clipe, react): vai inteiro, mantendo o timing
 
 fontes:
   # Canais do YouTube (lives e vídeos) e da Twitch (só os clipes mais vistos). Um link por linha:
@@ -26,6 +27,10 @@ escolha:
   videos_por_rodada: 4    # no máximo N vídeos transcritos por rodada (é a parte demorada)
   acervo_abrir: 15        # a cada rodada, abre os detalhes (likes, heatmap) de mais N vídeos antigos
   picos_por_live: 12      # em live longa, só transcreve os N picos (2 min e meio cada)
+  # Só no tratamento curto: o vídeo inteiro precisa caber nisso, senão fica de fora
+  duracao_min: 3          # segundos
+  duracao_max: 90         # segundos
+  altura_min: 360         # resolução mínima (altura em pixels): menos que isso fica feio no celular
 
 texto:
   nome_canal: ""          # nome do SEU canal (aparece no cabeçalho do estilo tweet). Vazio = o do config da skill

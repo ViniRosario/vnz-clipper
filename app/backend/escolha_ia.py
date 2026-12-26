@@ -1,4 +1,5 @@
-"""Escolha dos momentos pelo Claude Code (claude -p), usando as regras da SKILL.md e a assinatura do Vini."""
+"""Escolha dos momentos pelo Claude Code (claude -p): regras gerais da SKILL.md + regras do nicho (preset.json que
+o preparar deixa na pasta de trabalho)."""
 from __future__ import annotations
 
 import csv
@@ -36,6 +37,31 @@ def _historico_recente(pasta_cortes: Path, n: int = 30) -> str:
                      for l in linhas) or "(nenhum vídeo ainda)"
 
 
+TIPOS_GERAIS = ["história", "surto", "resposta ao chat", "opinião", "convidado", "valor/compra", "reação",
+                "falha em jogo", "piada"]
+
+
+def ler_preset(pasta_trabalho: Path) -> dict:
+    try:
+        return json.loads((Path(pasta_trabalho) / "preset.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def regras_do_nicho(preset: dict) -> str:
+    """O pedaço do pedido que muda de nicho pra nicho."""
+    partes = [f"Preset: {preset.get('preset') or '(sem nome)'}"]
+    if preset.get("tom"):
+        partes.append(f"Tom dos textos: {preset['tom']}")
+    if preset.get("regras"):
+        partes.append(f"Regras do nicho:\n{preset['regras']}")
+    if preset.get("hashtags_padrao"):
+        partes.append(f"Hashtags que sempre entram (não precisa repetir): {preset['hashtags_padrao']}")
+    if preset.get("vocabulario"):
+        partes.append(f"Nomes com a grafia certa: {preset['vocabulario']}")
+    return "\n".join(partes)
+
+
 def _json_da_resposta(texto: str):
     t = re.sub(r"```(json)?", "", texto)
     ini, fim = t.find("["), t.rfind("]")
@@ -46,7 +72,7 @@ def _json_da_resposta(texto: str):
 
 
 def escolher_momentos(pasta_trabalho: Path, quantos: int, pasta_cortes: Path, log=print,
-                      usados: list[str] = ()) -> list[dict]:
+                      usados: list[str] = (), nota_minima: int | None = None) -> list[dict]:
     """usados: títulos já escolhidos que ainda não estão no historico.csv (fila do modo automático)."""
     claude = achar_claude()
     if not claude:
@@ -54,22 +80,27 @@ def escolher_momentos(pasta_trabalho: Path, quantos: int, pasta_cortes: Path, lo
                          "faça login uma vez rodando 'claude' no terminal.")
     candidatos = (pasta_trabalho / "candidatos.txt").read_text(encoding="utf-8")
     regras = SKILL_MD.read_text(encoding="utf-8")
+    preset = ler_preset(pasta_trabalho)
+    nota = int(nota_minima if nota_minima is not None else preset.get("nota_minima") or 85)
+    tipos = preset.get("tipos") or TIPOS_GERAIS
     pedido = quantos + 2
     fila = "".join(f"\n- {t}" for t in usados)
     contexto = (
-        f"# REGRAS DO CANAL (SKILL.md)\n{regras}\n\n"
+        f"# REGRAS GERAIS (SKILL.md)\n{regras}\n\n"
+        f"# REGRAS DO NICHO (valem mais que as gerais quando as duas falam da mesma coisa)\n{regras_do_nicho(preset)}\n\n"
         f"# VÍDEOS JÁ POSTADOS (não repita tema nem trecho)\n{_historico_recente(pasta_cortes)}{fila}\n\n"
-        f"# CANDIDATOS DA LIVE\n{candidatos}\n"
+        f"# CANDIDATOS DO VÍDEO\n{candidatos}\n"
     )
     instrucao = (
-        f"Você é a parte criativa da skill vnz-cortes descrita acima. Leia os CANDIDATOS DA LIVE e escolha os "
-        f"{pedido} melhores momentos seguindo à risca as regras (seção 'Como escolher momentos', 'Regras de "
-        f"retenção' e 'Títulos'). O vídeo sai no estilo tweet: escreva o 'titulo' como frase normal (só a 1ª "
+        f"Você é a parte criativa da skill vnz-cortes descrita acima. Leia os CANDIDATOS DO VÍDEO e escolha os "
+        f"{pedido} melhores momentos seguindo à risca as REGRAS GERAIS (seções 'Como escolher momentos', 'Regras de "
+        f"retenção' e 'Títulos') e as REGRAS DO NICHO. Escreva o 'titulo' como frase normal (só a 1ª "
         f"letra maiúscula), até ~45 letras. Aplique a 'Checagem do gancho' em cada título (fique com a melhor de 3 "
         f"opções, nota mínima 4) e as regras do 'post' (frase que puxa o clique nos primeiros 125 caracteres, "
-        f"uma pergunta só, 3–5 hashtags começando por #coringa). Não escreva 'comentarios' nem 'congela'. Em "
+        f"uma pergunta só, 1 ou 2 hashtags do assunto; as do nicho entram sozinhas). Use 'tipo' com um destes: "
+        f"{', '.join(tipos)}. Não escreva 'comentarios' nem 'congela'. Em "
         f"'destaques' ponha os nomes próprios e marcas do trecho com a grafia certa, mesmo que a transcrição erre. Só "
-        f"entregue momentos com nota 85 ou mais, mesmo que sobrem menos que {pedido}: qualidade antes de volume. "
+        f"entregue momentos com nota {nota} ou mais, mesmo que sobrem menos que {pedido}: qualidade antes de volume. "
         f"Responda SOMENTE com a lista JSON no formato do momentos.json, sem "
         f"nenhum texto antes ou depois. Não use ferramentas."
     )

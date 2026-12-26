@@ -55,6 +55,38 @@ class TestFicha(Pasta):
         self.assertIn("🎥 Créditos: LOUD Coringa — https://www.youtube.com/watch?v=v1&t=514s", txt)
 
 
+class TestTextoDoPreset(Pasta):
+    """Com preset, hashtags, crédito, rodapé e @ vêm só dele (nada do config.json pessoal da skill)."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(vnz._PRESET.clear)
+        vnz._PRESET.update({"hashtags_padrao": "#podcast #cortes", "marca": "@meupod", "rodape": "Segue o {marca}",
+                            "credito": "Fonte: {canal} ({link})", "vocabulario": "Flow Podcast"})
+
+    def txt(self, momento):
+        return self.corte(momento).with_suffix(".txt").read_text(encoding="utf-8")
+
+    def test_hashtags_do_preset_na_frente_e_sem_repetir(self):
+        self.assertIn("HASHTAGS:\n#podcast #cortes #humor\n", self.txt({**MOMENTO, "hashtags": "#Podcast #humor"}))
+
+    def test_credito_e_rodape_do_preset(self):
+        txt = self.txt(MOMENTO)
+        self.assertIn("Fonte: LOUD Coringa (https://www.youtube.com/watch?v=v1&t=514s)\nSegue o @meupod\n", txt)
+
+    def test_preset_vazio_nao_herda_o_canal_do_config_json(self):
+        vnz._PRESET.update({"marca": "", "hashtags_padrao": "", "rodape": ""})
+        with mock.patch.object(vnz, "CONFIG") as conf:
+            conf.exists.return_value = True
+            conf.read_text.return_value = json.dumps({"marca": "@outro", "hashtags_padrao": "#outro"})
+            self.assertEqual((vnz.cfg()["marca"], vnz.cfg()["hashtags_padrao"]), ("", ""))
+            self.assertNotIn("#outro", self.txt(MOMENTO))
+
+    def test_nomes_do_vocabulario_saem_escritos_certo_e_juntos_no_titulo(self):
+        self.assertEqual(vnz.frase("FLOW PODCAST CONVIDOU"), "Flow Podcast convidou")
+        self.assertNotIn("FLOW\\NPODCAST", vnz.quebrar_titulo("flow podcast convidou um cara muito engraçado"))
+
+
 class TestTrecho(unittest.TestCase):
     def test_outro_momento_da_mesma_live_nao_reaproveita_o_video_baixado(self):
         self.assertNotEqual(vnz.nome_trecho(100, 130.5), vnz.nome_trecho(400, 430.5))

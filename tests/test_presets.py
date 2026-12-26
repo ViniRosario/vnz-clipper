@@ -105,5 +105,56 @@ class TestPresets(unittest.TestCase):
         self.assertIn("# no mesmo dia, no máximo N cortes do mesmo vídeo", texto)
 
 
+class TestTexto(unittest.TestCase):
+    """A parte do preset que vira título, legenda, hashtags e crédito (vai pra skill no preset.json)."""
+
+    def conferir(self, texto):
+        return presets.conferir(texto, "x.yaml")
+
+    def test_regras_em_varias_linhas_e_tipos_em_lista(self):
+        p = self.conferir("texto:\n  regras: |\n    linha 1\n    linha 2\n  tipos: [piada, reação]\n")
+        self.assertEqual((p["texto"]["regras"], p["texto"]["tipos"]), ("linha 1\nlinha 2", ["piada", "reação"]))
+
+    def test_tipos_e_textos_errados_sao_avisados(self):
+        for texto, chave in (("texto:\n  tipos: piada\n", "tipos"), ("texto:\n  marca: [a]\n", "marca")):
+            with self.subTest(chave), self.assertRaisesRegex(config.ErroConfig, chave):
+                self.conferir(texto)
+
+    def test_para_skill_leva_ate_o_vazio_pra_nao_herdar_o_canal_de_outro_nicho(self):
+        cfg = {**config.PADRAO, "preset": "memes", "hashtags_base": "#memes", "marca": ""}
+        s = presets.para_skill(cfg)
+        self.assertEqual((s["preset"], s["hashtags_padrao"], s["marca"], s["credito"]),
+                         ("memes", "#memes", "", "🎥 Créditos: {canal} — {link}"))
+
+    def test_gravar_para_skill_usa_o_nome_do_preset(self):
+        with tempfile.TemporaryDirectory() as d:
+            arq = presets.gravar_para_skill({**config.PADRAO, "preset": "Memes BR"}, Path(d))
+            self.assertEqual(arq.name, "memes-br.json")
+            self.assertIn('"preset": "Memes BR"', arq.read_text(encoding="utf-8"))
+
+    def test_mudar_regras_em_varias_linhas_troca_o_bloco_inteiro(self):
+        with tempfile.TemporaryDirectory() as d:
+            arq = Path(d) / "a.yaml"
+            arq.write_text("texto:\n  regras: |\n    velha 1\n    velha 2\n  tom: seco\n", encoding="utf-8")
+            p = presets.mudar(arq, {"regras": "nova 1\nnova 2"})
+            self.assertEqual((p["texto"]["regras"], p["texto"]["tom"]), ("nova 1\nnova 2", "seco"))
+            self.assertNotIn("velha", arq.read_text(encoding="utf-8"))
+
+
+class TestSemCriadorNoCodigo(unittest.TestCase):
+    """O nicho é do preset: nome, canal, @ ou hashtag de criador não pode voltar pro código."""
+
+    ARQUIVOS = [".claude/skills/vnz-cortes/scripts/vnz.py", ".claude/skills/vnz-cortes/SKILL.md",
+                "app/backend/escolha_ia.py", "app/backend/main.py", "app/frontend/index.html", "app/frontend/app.js",
+                *[str(p.relative_to(config.RAIZ)) for p in (config.RAIZ / "clipper").glob("*.py")]]
+
+    def test_nenhum_arquivo_fala_de_um_criador(self):
+        import re
+        for nome in self.ARQUIVOS:
+            with self.subTest(nome):
+                texto = (config.RAIZ / nome).read_text(encoding="utf-8")
+                self.assertIsNone(re.search(r"(?<!lives-)coringa|@vnzcortes7|gta 6 curiosidades", texto, re.I))
+
+
 if __name__ == "__main__":
     unittest.main()

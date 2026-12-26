@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable
 
-from . import buscar
+from . import buscar, presets
 from .banco import Banco, segundos
 from .config import RAIZ
 
@@ -58,13 +58,14 @@ def processador(cfg: dict, banco: Banco, pasta_cortes: Path, log) -> Processar:
     from tarefas import rodar_skill
 
     def processar(v: dict) -> tuple[str, list[dict]]:
-        saida = rodar_skill(saida_no_log(log), "preparar", v["url"], "--picos", str(cfg["picos_por_live"]))
+        saida = rodar_skill(saida_no_log(log), "preparar", v["url"], "--picos", str(cfg["picos_por_live"]),
+                            "--preset", str(presets.gravar_para_skill(cfg)))
         m = re.search(r"trabalho[\\/]([^\\/\r\n]+)[\\/]candidatos\.txt", saida)
         if not m:
             raise RuntimeError("não achei a pasta de trabalho na saída do preparar")
         usados = [c["titulo"] for s in ("escolhido", "reserva") for c in banco.cortes(s)]
         pasta = TRABALHO / m.group(1)
-        momentos = escolher_momentos(pasta, PEDIR[v["tipo"]], pasta_cortes, log, usados)
+        momentos = escolher_momentos(pasta, PEDIR[v["tipo"]], pasta_cortes, log, usados, cfg["nota_minima"])
         limpar(pasta, "audio.*", "chat.*")          # uma live de 10 h ocupa mais de 600 MB
         return pasta.name, momentos
 

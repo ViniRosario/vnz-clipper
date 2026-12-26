@@ -22,6 +22,18 @@ escolha:
   acervo_abrir: 15        # a cada rodada, abre os detalhes (likes, heatmap) de mais N vídeos antigos
   picos_por_live: 12      # em live longa, só transcreve os N picos (2 min e meio cada)
 
+texto:
+  nome_canal: ""          # nome do SEU canal (aparece no cabeçalho do estilo tweet). Vazio = o do config da skill
+  marca: ""               # @ do seu canal (estilo tweet e rodapé). Vazio = o do config da skill
+  idioma: pt              # idioma da fala dos vídeos (transcrição)
+  tom: ""                 # como os títulos e legendas devem soar (ex.: "engraçado e casual", "direto e curioso")
+  regras: ""              # regras do nicho pro Claude: o que vale corte, fórmulas de título, o que evitar
+  tipos: []               # tipos de momento que o Claude usa (o relatório agrupa por eles). Vazio = os gerais
+  hashtags_base: ""       # sempre entram, antes das do assunto (ex.: "#podcast #cortes")
+  credito: "🎥 Créditos: {canal} — {link}"   # {canal} = de quem é o vídeo, {link} = link no minuto do corte
+  rodape: ""              # última linha do post (ex.: "🔔 Segue o {marca} pra mais cortes")
+  vocabulario: ""         # nomes que a transcrição precisa acertar, separados por vírgula
+
 publicacao:
   # off = modo revisão: o corte espera você aprovar no app antes de poder ser postado. on = já sai aprovado.
   auto_publish: off

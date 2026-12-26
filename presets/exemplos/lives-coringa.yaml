@@ -22,5 +22,27 @@ escolha:
   acervo_abrir: 15
   picos_por_live: 12
 
+texto:
+  nome_canal: VnZ Cortes
+  marca: "@vnzcortes7"
+  idioma: pt
+  tom: "energético e curioso, linguagem de fã, sem exagero de emoji"
+  tipos: [história, surto, resposta ao chat, opinião, convidado, valor/compra, reação, falha em jogo, piada]
+  hashtags_base: "#coringa #loudcoringa #cortes"
+  credito: "🎥 Créditos: {canal} — {link}"
+  rodape: "🔔 Segue o {marca} pra mais cortes"
+  vocabulario: "Coringa, LOUD, LOUD Coringa, Victor, chat, live, Twitch, GTA, Free Fire"
+  regras: |
+    Foco: o Coringa (LOUD Coringa), em lives e vídeos sobre qualquer assunto (papo com o chat, histórias,
+    viagens, compras, desafios, reações, jogos). O que vale é a personalidade dele, não o jogo.
+    Vale corte: história engraçada ou absurda contada por ele; surto, grito, susto, risada descontrolada;
+    resposta afiada ao chat; opinião forte; momento com convidado ou amigo famoso; valor alto, compra ou
+    aposta; reação a algo inesperado; falha engraçada em jogo; piada que fecha sozinha.
+    Jogue fora: leitura de doação, propaganda, papo sobre a própria live.
+    Títulos: comece com "Coringa" na maioria (o nome dele é o que faz o fã parar), mas varie a fórmula.
+    Fórmulas que funcionam: "Coringa não acreditou no que o chat pediu", "Coringa contou o que aconteceu no
+    avião", "Coringa gastou [VALOR] em…", "Ninguém esperava essa resposta do Coringa".
+    titulo_youtube: "Coringa: …", até 70 letras.
+
 publicacao:
   auto_publish: off

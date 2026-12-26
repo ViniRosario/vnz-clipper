@@ -34,6 +34,27 @@ class TestEscolhaIA(unittest.TestCase):
         _, chamada = self.pedir(usados=["Ele achou a casa do Franklin"])
         self.assertIn("- Ele achou a casa do Franklin", chamada.kwargs["input"])
 
+    def test_regras_do_nicho_e_nota_do_preset_entram_no_pedido(self):
+        (self.pasta / "preset.json").write_text(json.dumps({
+            "preset": "memes", "tom": "debochado", "regras": "Nunca explique a piada.", "tipos": ["meme", "react"],
+            "hashtags_padrao": "#memes", "nota_minima": 70}), encoding="utf-8")
+        chamada = self.pedir()[1]
+        self.assertIn("Tom dos textos: debochado", chamada.kwargs["input"])
+        self.assertIn("Nunca explique a piada.", chamada.kwargs["input"])
+        self.assertIn("#memes", chamada.kwargs["input"])
+        instrucao = chamada.args[0][2]
+        self.assertIn("nota 70 ou mais", instrucao)
+        self.assertIn("meme, react", instrucao)
+
+    def test_sem_preset_usa_os_tipos_gerais_e_nota_85(self):
+        instrucao = self.pedir()[1].args[0][2]
+        self.assertIn("nota 85 ou mais", instrucao)
+        self.assertIn("resposta ao chat", instrucao)
+
+    def test_nota_minima_passada_vale_mais_que_a_do_preset(self):
+        (self.pasta / "preset.json").write_text(json.dumps({"nota_minima": 70}), encoding="utf-8")
+        self.assertIn("nota 90 ou mais", self.pedir(nota_minima=90)[1].args[0][2])
+
     def test_claude_roda_sem_ferramentas_nem_conectores(self):
         """Os comentários do YouTube vão no pedido: texto de estranho não pode fazer o Claude abrir arquivo nenhum."""
         cmd = self.pedir()[1].args[0]

@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""VNZ Cortes: fábrica de cortes verticais de lives/vídeos de streamer (foco: Coringa) focada em retenção.
+"""VNZ Cortes: fábrica de cortes verticais de lives, podcasts e vídeos, focada em retenção.
+
+O nicho (canais, @, hashtags, crédito, vocabulário) vem do preset: --preset ARQUIVO.json no preparar e no buscar
+(o app e o modo automático passam sozinhos). O preparar guarda uma cópia na pasta de trabalho e o fazer usa ela.
+Sem preset vale o ~/vnz-cortes/config.json.
 
 Comandos (use o atalho:  Windows  & "$HOME\\vnz-cortes\\vnz.cmd" COMANDO   |   Mac/Linux  ~/vnz-cortes/vnz COMANDO)
   instalar                         instala/atualiza tudo (Python do app, ffmpeg, detector de rosto, baixador)
   pasta [CAMINHO]                  mostra ou muda a pasta onde os cortes prontos são salvos
-  buscar [--termo "algo"]          últimas lives/vídeos dos canais do config ("canais"); com --termo, busca no YouTube
+  buscar [--termo "algo"]          últimas lives/vídeos dos canais do preset; com --termo, busca no YouTube
   preparar LINK [--idioma pt]      baixa o áudio, transcreve e marca os trechos mais quentes (candidatos.txt);
                                    --picos 12: em live longa, transcreve só os 12 picos (minutos em vez de horas)
   escolher NOME [--manter 3]       lê momentos.json (escrito pela IA), tira sobreposição e fica com os de nota 85+
@@ -47,8 +51,8 @@ PACOTES = ["faster-whisper", "opencv-python-headless", "numpy", "yt-dlp[default]
            "static-ffmpeg", "deno", "edge-tts",
            "av<16"]  # av 16+ tirou o metadata_errors que o faster-whisper 1.2 usa (TypeError ao ler o áudio)
 PACOTES_NVIDIA = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12>=9,<10"]   # só em PC com placa NVIDIA (~1 GB)
-CANAIS_PADRAO = ["https://www.youtube.com/@LOUDCoringa", "https://www.twitch.tv/coringa"]   # LOUD Coringa
-PASTA_PADRAO = r"D:\Criada por mim\Work\GTA 6 Curiosidades" if os.name == "nt" else str(CASA / "prontos")
+CANAIS_PADRAO = []                # os canais vêm do preset (ou do "canais" do config.json)
+PASTA_PADRAO = str(CASA / "prontos")
 
 # ---- tela 1080x1920 e zonas seguras (TikTok/Reels/Shorts cobrem o topo ~220px, a base ~420px e a direita ~140px)
 L, A = 1080, 1920
@@ -68,19 +72,50 @@ ZOOM_CONGELA = 1.8                # zoom no quadro congelado (na câmera, quando
 
 
 # =============================================================== utilidades
+_PRESET = {}       # preset.json do nicho (vem do app ou do modo automático): vale mais que o config.json
+
+
 def cfg():
     padrao = {"pasta_saida": PASTA_PADRAO, "modelo_whisper": "small", "voz": "pt-BR-AntonioNeural",
-              "velocidade_voz": "+12%", "marca": "@vnzcortes7", "estilo": "tweet", "nome_canal": "VnZ Cortes",
-              "idioma": "pt", "canais": CANAIS_PADRAO, "hashtags_padrao": "#coringa #loudcoringa #cortes",
+              "velocidade_voz": "+12%", "marca": "", "estilo": "tweet", "nome_canal": "",
+              "idioma": "pt", "canais": CANAIS_PADRAO, "hashtags_padrao": "",
               "versao_ig": True, "desfocar_overlay": True,
               "comentarios_tela": False, "congela": False,   # o Vini pediu pra tirar os dois em 22/12/2026
               "modelo_legenda": "large-v3-turbo",   # só a legenda dos cortes; a live inteira usa o modelo_whisper
-              "vocabulario": "Coringa, LOUD, LOUD Coringa, Victor, chat, live, Twitch, GTA, Free Fire"}
+              "vocabulario": "", "credito": "🎥 Créditos: {canal} — {link}", "rodape": ""}
     if CONFIG.exists():
         padrao.update(json.loads(CONFIG.read_text(encoding="utf-8")))
+    # com preset, a identidade do canal vem só dele (vazio = vazio): um preset de memes não herda o @ ou as
+    # hashtags de outro nicho que estejam no config.json. Pasta e modelos do whisper continuam do config.json.
+    padrao.update({k: v for k, v in _PRESET.items() if v is not None})
     if os.environ.get("VNZ_SAIDA"):   # só pra teste: manda os vídeos e o historico.csv pra outra pasta
         padrao["pasta_saida"] = os.environ["VNZ_SAIDA"]
     return padrao
+
+
+def usar_preset(pasta=None, arquivo=None):
+    """Liga o preset do nicho nesta execução. arquivo: o --preset (o preparar copia pra pasta de trabalho, e o fazer
+    acha lá depois). Sem nenhum dos dois, fica o config.json."""
+    if arquivo and pasta:
+        Path(pasta).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(arquivo, Path(pasta) / "preset.json")
+    origem = Path(pasta) / "preset.json" if pasta else None
+    if arquivo and not pasta:
+        origem = Path(arquivo)
+    if origem and origem.exists():
+        _PRESET.clear()
+        _PRESET.update(json.loads(origem.read_text(encoding="utf-8-sig")))   # tem links: o tolerante corta o //
+
+
+def preencher(modelo, **valores):
+    """"Créditos: {canal} — {link}" com os valores (sem quebrar se o texto tiver outra chave entre chaves)."""
+    for k, v in valores.items():
+        modelo = modelo.replace("{" + k + "}", str(v or ""))
+    return modelo
+
+
+def termos_vocabulario():
+    return [x.strip() for x in str(cfg().get("vocabulario") or "").split(",") if x.strip()]
 
 
 def salvar_cfg(c):
@@ -291,12 +326,10 @@ def instalar(_a):
 
 
 def pasta(a):
-    c = cfg()
     if a.caminho:
-        c["pasta_saida"] = a.caminho
-        salvar_cfg(c)
+        lembrar_cfg("pasta_saida", a.caminho)
         Path(a.caminho).mkdir(parents=True, exist_ok=True)
-    print("Pasta de saída:", c["pasta_saida"])
+    print("Pasta de saída:", cfg()["pasta_saida"])
 
 
 # =============================================================== buscar
@@ -308,8 +341,10 @@ def link_video(v):
 
 
 def buscar(a):
+    if getattr(a, "preset", None):
+        usar_preset(arquivo=a.preset)
     canais = cfg().get("canais") or []
-    termo = a.termo or "coringa"
+    termo = a.termo or cfg().get("nome_canal") or ""
     n = a.quantas
     avisos = []
 
@@ -330,7 +365,7 @@ def buscar(a):
         return achados
 
     if canais and not a.termo:
-        # canais do Coringa: primeiro as lives (YouTube /streams, Twitch lives salvas), depois os vídeos
+        # canais do preset: primeiro as lives (YouTube /streams, Twitch lives salvas), depois os vídeos
         lives, videos = [], []
         for c in canais:
             c = c.rstrip("/")
@@ -343,13 +378,16 @@ def buscar(a):
                 lives += procurar(f"{c}/streams", ["--playlist-end", str(n)])
                 videos += procurar(f"{c}/videos", ["--playlist-end", str(n)])
         vistos = lives + videos
+    elif not termo:
+        avisos.append("O preset não tem canais: escreva um termo pra buscar no YouTube.")
+        vistos = []
     else:
         # 1º: mais recentes; se não vier nada (a busca por data do YouTube às vezes volta vazia), por relevância
-        vistos = procurar(f"ytsearchdate{n * 4}:{termo} live") or procurar(f"ytsearch{n * 4}:{termo} reagindo")
+        vistos = procurar(f"ytsearchdate{n * 4}:{termo}") or procurar(f"ytsearch{n * 4}:{termo}")
         vistos.sort(key=lambda v: v.get("view_count") or 0, reverse=True)
     for v in vistos:
         v["_link"] = link_video(v)
-        v["_canal"] = v.get("channel") or v.get("uploader") or v.get("playlist_uploader") or "LOUD Coringa"
+        v["_canal"] = v.get("channel") or v.get("uploader") or v.get("playlist_uploader") or ""
     if getattr(a, "json", False):
         for x in avisos:
             print(x, file=sys.stderr)
@@ -647,6 +685,7 @@ def preparar(a):
     nome = slug(f"{info.get('channel') or info.get('uploader') or 'live'}-{info.get('id')}")
     pasta = TRABALHO / nome
     pasta.mkdir(parents=True, exist_ok=True)
+    usar_preset(pasta, getattr(a, "preset", None))
     (pasta / "info.json").write_text(json.dumps({
         "url": info.get("webpage_url") or a.link, "titulo": info.get("title"), "canal": info.get("channel")
         or info.get("uploader"), "id": info.get("id"), "duracao": info.get("duration")}, ensure_ascii=False,
@@ -870,9 +909,18 @@ def _limpo(txt):
     return txt.replace("{", "(").replace("}", ")").replace("\\", "/").strip()
 
 
+def juntar_termos(t):
+    """Não quebra linha no meio de um nome: "GTA 6", "FIFA 23" e os nomes com espaço do vocabulário ficam juntos."""
+    t = re.sub(r"\b([A-ZÀ-Ú]{2,})\s+(\d+|[IVX]+)\b", "\\1\u00a0\\2", t)
+    for termo in termos_vocabulario():
+        if " " in termo:
+            t = re.sub(re.escape(termo), lambda m: m.group(0).replace(" ", "\u00a0"), t, flags=re.I)
+    return t
+
+
 def quebrar_titulo(titulo, max_ch=20):
-    """Quebra o título em linhas equilibradas (sem palavra órfã) e mantém 'GTA 6' junto."""
-    t = re.sub(r"\b(GTA)\s+(6|VI)\b", "\\1\u00a0\\2", _limpo(titulo).upper())
+    """Quebra o título em linhas equilibradas (sem palavra órfã), sem separar os nomes (juntar_termos)."""
+    t = juntar_termos(_limpo(titulo).upper())
     pal = t.split(" ")
     n = max(1, min(3, -(-len(t) // max_ch)))
     alvo = len(t) / n
@@ -939,8 +987,8 @@ def escrever_ass(caminho, titulo, palavras, dur, y_leg, destaques=(), marca="", 
     linhas += ["", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
     if tweet:
         g = tweet["geo"]
-        nome = _limpo(tweet.get("nome") or "VnZ Cortes")
-        arroba = _limpo(marca or "@vnzcortes7")
+        nome = _limpo(tweet.get("nome") or "")
+        arroba = _limpo(marca or "")
         tit = "\\N".join(linhas_tweet(titulo)) if titulo else ""
         linhas += [
             f"Dialogue: 2,{_t(0)},{_t(dur)},Nome,,0,0,0,,{{\\an4\\pos(180,76)}}{nome}",
@@ -1394,18 +1442,29 @@ def nome_trecho(ini, fim):
 
 
 def frase(t):
+    """Título em frase normal, com os nomes do vocabulário escritos certo (GTA, LOUD...)."""
     t = t.strip()
     if t.isupper():
         t = t.capitalize()
-    return re.sub(r"\bgta\b", "GTA", t, flags=re.I)
+    for termo in termos_vocabulario():
+        t = re.sub(rf"\b{re.escape(termo)}\b", termo, t, flags=re.I)
+    return t
 
 
-def texto_post(m, credito, arquivos=None, obrigatoria="#coringa"):
+def juntar_hashtags(*textos):
+    """As do preset primeiro, depois as do corte; sem repetir (maiúscula/minúscula conta como a mesma)."""
+    vistas = {}
+    for texto in textos:
+        for tag in re.findall(r"#[\w]+", texto or ""):
+            vistas.setdefault(tag.lower(), tag)
+    return " ".join(vistas.values())
+
+
+def texto_post(m, credito, arquivos=None):
     """Texto do .txt. arquivos = {"tiktok_shorts": nome, "instagram": nome}: diz qual arquivo vai em qual rede."""
-    tags = m.get("hashtags") or cfg().get("hashtags_padrao") or "#coringa #loudcoringa #cortes"
-    tags = " ".join(dict.fromkeys(t for t in tags.split() if t.lower() != "#gta6trailer"))
-    if obrigatoria and obrigatoria not in tags.lower().split():
-        tags = f"{obrigatoria} {tags}"
+    c = cfg()
+    tags = juntar_hashtags(c.get("hashtags_padrao"), m.get("hashtags"))
+    rodape = preencher(c.get("rodape") or "", marca=c.get("marca"))
     topo = ""
     if arquivos:
         topo = (f"ARQUIVOS:\n• TikTok e YouTube Shorts → {arquivos['tiktok_shorts']}\n"
@@ -1414,7 +1473,7 @@ def texto_post(m, credito, arquivos=None, obrigatoria="#coringa"):
     return (f"{topo}TÍTULO (YouTube Shorts, até 100 letras):\n{m.get('titulo_youtube') or frase(m['titulo'])} #shorts\n\n"
             f"LEGENDA (TikTok / Reels):\n{m.get('post') or frase(m['titulo'])}\n\n"
             f"PERGUNTA PRA FIXAR NOS COMENTÁRIOS:\n{m.get('pergunta') or 'O que você achou? Comenta aí 👇'}\n\n"
-            f"HASHTAGS:\n{tags}\n\n{credito}\n🔔 Segue o @vnzcortes7 pra mais cortes\n")
+            f"HASHTAGS:\n{tags}\n\n{credito}\n" + (f"{rodape}\n" if rodape else ""))
 
 
 def escrever_textos(pasta, base, m, info, dur, arquivos):
@@ -1429,7 +1488,7 @@ def escrever_textos(pasta, base, m, info, dur, arquivos):
              "porque": m.get("porque", ""), "titulo": m["titulo"], "legenda": m.get("post") or frase(m["titulo"]),
              "hashtags": m.get("hashtags", ""), "criado_em": dt.datetime.now().isoformat(timespec="seconds")}
     (pasta / f"{base}.json").write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")
-    credito = f"🎥 Créditos: {info.get('canal')} — {fonte}"
+    credito = preencher(cfg().get("credito") or "", canal=info.get("canal"), link=fonte, minuto=m["inicio"])
     (pasta / f"{base}.txt").write_text(texto_post(m, credito, arquivos), encoding="utf-8")
 
 
@@ -1518,7 +1577,7 @@ def tipo_gancho(titulo, flash):
         f = "número"
     elif any(x in ("não", "nao", "ninguém", "ninguem", "nunca", "nem") for x in p4):
         f = "negação"
-    elif p4 and p4[0] in ("coringa", "loud"):
+    elif p4 and p4[0] in {x.split()[0].lower() for x in termos_vocabulario() + [cfg().get("nome_canal") or ""] if x}:
         f = "nome"
     else:
         f = "afirmação"
@@ -1528,6 +1587,7 @@ def tipo_gancho(titulo, flash):
 def fazer(a):
     garantir_ffmpeg()
     pasta = TRABALHO / a.nome
+    usar_preset(pasta, getattr(a, "preset", None))
     info = json.loads((pasta / "info.json").read_text(encoding="utf-8"))
     escolhidos = json.loads((pasta / "escolhidos.json").read_text(encoding="utf-8"))
     (pasta / "fontes").mkdir(exist_ok=True)
@@ -1720,7 +1780,7 @@ def narrar(a):
     rodar(["ffmpeg", "-y", "-v", "error", "-stats", *entradas, "-filter_complex", ";".join(partes),
            "-map", "[v]", "-map", "[aout]", "-t", f"{dur:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", mp4], cwd=pasta)
-    (saida_dia / f"{base}.txt").write_text(texto_post(r, "🎮 Imagens: Rockstar Games (GTA VI)", obrigatoria=None), encoding="utf-8")
+    (saida_dia / f"{base}.txt").write_text(texto_post(r, r.get("credito") or ""), encoding="utf-8")
     registrar({"data": dt.date.today().isoformat(), "arquivo": mp4.name, "modo": "curiosidade",
                "titulo": r["titulo"], "fonte": "narrado", "duracao_s": round(dur)})
     print(f"✓ {mp4}\nCORTES PRONTOS em {saida_dia}")
@@ -1841,11 +1901,13 @@ def main():
     p.add_argument("--quantas", type=int, default=8)
     p.add_argument("--min-minutos", type=int, default=10)
     p.add_argument("--json", action="store_true", help="saída em JSON (pro app)")
+    p.add_argument("--preset", help="preset.json do nicho (canais e nome pra buscar)")
     p.set_defaults(f=buscar)
     p = sub.add_parser("preparar")
     p.add_argument("link")
     p.add_argument("--idioma")
     p.add_argument("--trechos", type=int, default=12)
+    p.add_argument("--preset", help="preset.json do nicho (vale mais que o config.json; fica na pasta de trabalho)")
     p.add_argument("--picos", type=int, help="em live longa, transcreve só os N picos (volume, chat, comentários, "
                                              "mais repetidos) em vez da live inteira")
     p.set_defaults(f=preparar)
@@ -1859,6 +1921,7 @@ def main():
     p.add_argument("--estilo", choices=["tweet", "classico"],
                    help="tweet = cartão branco do canal (padrão); classico = vídeo em tela cheia")
     p.add_argument("--so", help="só esses momentos do escolhidos.json (ex.: 3 ou 1,3), pra refazer o que faltou")
+    p.add_argument("--preset", help="troca o preset.json da pasta de trabalho por este")
     p.set_defaults(f=fazer)
     p = sub.add_parser("narrar")
     p.add_argument("roteiro")

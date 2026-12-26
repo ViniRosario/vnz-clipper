@@ -34,7 +34,7 @@ from vnz_postador import acoes, auto, buffer  # noqa: E402
 from vnz_postador.corte import Corte  # noqa: E402
 
 import escolha_ia  # noqa: E402
-from clipper import auto as modo_auto, config  # noqa: E402
+from clipper import auto as modo_auto, config, presets  # noqa: E402
 from clipper.banco import Banco  # noqa: E402
 from tarefas import TAREFAS, VNZ_CMD, ErroSkill, Tarefa, enfileirar, rodar_comando, rodar_skill  # noqa: E402
 
@@ -87,9 +87,16 @@ def estado():
 
 
 # =============================================================== novo corte
+def _preset_da_skill() -> list[str]:
+    """--preset do vnz com o preset ativo (nome do canal, @, hashtags, canais). Sem preset: nada, vale o config.json."""
+    cfg, _ = _config()
+    return ["--preset", str(presets.gravar_para_skill(cfg))] if cfg.get("preset") else []
+
+
 @app.get("/api/buscar")
 async def buscar(termo: str = ""):
-    args = ["cmd", "/c", str(VNZ_CMD), "buscar", "--json", "--quantas", "10"] + (["--termo", termo] if termo else [])
+    args = (["cmd", "/c", str(VNZ_CMD), "buscar", "--json", "--quantas", "10"] + (["--termo", termo] if termo else [])
+            + _preset_da_skill())
     r = await run_in_threadpool(subprocess.run, args, capture_output=True, timeout=180,
                                 env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -113,7 +120,7 @@ def novo(p: PedidoNovo):
 
     def trabalho(t: Tarefa):
         t.etapa = "baixando e transcrevendo"
-        saida = rodar_skill(t, "preparar", p.link.strip())
+        saida = rodar_skill(t, "preparar", p.link.strip(), *_preset_da_skill())
         m = re.search(r"trabalho[\\/]([^\\/\r\n]+)[\\/]candidatos\.txt", saida)
         if not m:
             raise RuntimeError("Não achei a pasta de trabalho na saída do preparar.")

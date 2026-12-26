@@ -9,6 +9,7 @@ valor sem saber em que seção ele está.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
@@ -26,6 +27,8 @@ PADRAO = {
     "fontes": {"canais": []},
     "escolha": {"tema": "", "cortes_por_dia": 3, "novos_por_dia": 2, "nota_minima": 85, "max_por_video": 2,
                 "dias_novo": 7, "videos_por_rodada": 4, "acervo_abrir": 15, "picos_por_live": 12},
+    "texto": {"nome_canal": "", "marca": "", "idioma": "pt", "tom": "", "regras": "", "tipos": [],
+              "hashtags_base": "", "credito": "🎥 Créditos: {canal} — {link}", "rodape": "", "vocabulario": ""},
     "publicacao": {"auto_publish": False},
 }
 SECAO = {folha: secao for secao, d in PADRAO.items() if isinstance(d, dict) for folha in d}
@@ -33,7 +36,8 @@ LIMITES = {"cortes_por_dia": (1, 10), "novos_por_dia": (0, 10), "nota_minima": (
            "dias_novo": (1, 60), "videos_por_rodada": (1, 20), "acervo_abrir": (0, 200), "picos_por_live": (3, 40)}
 TRATAMENTOS = ("longo",)
 # o que o resto do código lê do preset, com os nomes de sempre (config.ler() devolve tudo junto com o global)
-PLANAS = ["preset", "tratamento", "canais", *PADRAO["escolha"], "modo_aprovacao"]
+PLANAS = ["preset", "tratamento", "canais", *PADRAO["escolha"], *PADRAO["texto"], "modo_aprovacao"]
+CASA = Path.home() / "vnz-cortes"
 
 
 def pasta(arquivo_config: Path | None = None) -> Path:
@@ -95,6 +99,18 @@ def conferir(texto: str, nome_arquivo: str) -> dict:
     if not isinstance(canais, list) or not all(isinstance(x, str) and x.startswith("http") for x in canais):
         raise config.ErroConfig(f"{nome_arquivo}: canais precisa ser uma lista de links (https://...)")
     p["fontes"]["canais"] = canais
+    tx = p["texto"]
+    for k, v in tx.items():
+        if k == "tipos":
+            if not isinstance(v or [], list) or not all(isinstance(x, str) for x in v or []):
+                raise config.ErroConfig(f"{nome_arquivo}: tipos precisa ser uma lista de nomes (ex.: [surto, piada])")
+            tx[k] = [x.strip() for x in v or [] if x.strip()]
+        elif isinstance(v, (dict, list, bool)):
+            raise config.ErroConfig(f"{nome_arquivo}: {k} precisa ser um texto (está {v!r})")
+        else:
+            tx[k] = str(v if v is not None else "").strip()
+    if not tx["idioma"]:
+        tx["idioma"] = PADRAO["texto"]["idioma"]
     return p
 
 
@@ -113,8 +129,30 @@ def ativo(onde: Path) -> tuple[dict | None, Path | None]:
 
 def achatar(p: dict) -> dict:
     """Preset -> as chaves de sempre (canais, cortes_por_dia, modo_aprovacao...), que o resto do código já lê."""
-    return {"preset": p["nome"], "tratamento": p["tratamento"], **p["fontes"], **p["escolha"],
+    return {"preset": p["nome"], "tratamento": p["tratamento"], **p["fontes"], **p["escolha"], **p["texto"],
             "modo_aprovacao": not p["publicacao"]["auto_publish"]}
+
+
+# o que a skill (vnz.py) lê do preset.json, com os nomes do config.json dela
+PARA_SKILL = {"nome_canal": "nome_canal", "marca": "marca", "idioma": "idioma", "vocabulario": "vocabulario",
+              "hashtags_base": "hashtags_padrao", "credito": "credito", "rodape": "rodape", "tom": "tom",
+              "regras": "regras", "tipos": "tipos", "canais": "canais", "nota_minima": "nota_minima",
+              "preset": "preset"}
+
+
+def para_skill(cfg: dict) -> dict:
+    """Config já juntada (config.ler()) -> o preset.json que a skill usa. Vai tudo, até o vazio: com preset, a
+    identidade do canal (nome, @, hashtags, crédito) é só a dele, nada do config.json pessoal da skill."""
+    return {destino: cfg[k] for k, destino in PARA_SKILL.items() if k in cfg}
+
+
+def gravar_para_skill(cfg: dict, casa: Path | None = None) -> Path:
+    """Grava o preset.json da skill em ~/vnz-cortes/presets/ e devolve o caminho (vai no --preset do vnz)."""
+    nome = re.sub(r"[^\w-]+", "-", cfg.get("preset") or "sem-preset").strip("-").lower() or "preset"
+    arq = Path(casa or CASA) / "presets" / f"{nome}.json"
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    arq.write_text(json.dumps(para_skill(cfg), ensure_ascii=False, indent=2), encoding="utf-8")
+    return arq
 
 
 def para_preset(planas: dict) -> dict:
@@ -135,6 +173,8 @@ def _escrever_valor(valor) -> str:
         return "on" if valor else "off"
     if isinstance(valor, list):
         return "[" + ", ".join(valor) + "]"
+    if isinstance(valor, str) and "\n" in valor:
+        return json.dumps(valor, ensure_ascii=False)      # o YAML lê string JSON com \n normalmente
     if isinstance(valor, str) and (valor == "" or re.search(r"[:#,\[\]{}]|^\s|\s$", valor)):
         return '"' + valor.replace("\\", "\\\\").replace('"', '\\"') + '"'
     return str(valor)
@@ -151,7 +191,8 @@ def trocar(texto: str, novas: dict) -> str:
                 return f"{recuo}{chave}:{comentario}" + "".join(f"\n{recuo}  - {x}" for x in valor)
             return f"{recuo}{chave}: {escrito}{comentario}"
 
-        texto, trocou = re.subn(rf"^([ \t]*){re.escape(chave)}:[^#\n]*?([ \t]*#.*)?$(?:\n[ \t]*- .*)*", linha,
+        # o valor antigo sai junto: lista "- item" ou texto em várias linhas, mais recuados que a chave
+        texto, trocou = re.subn(rf"^([ \t]*){re.escape(chave)}:[^#\n]*?([ \t]*#.*)?$(?:\n\1[ \t]+\S.*|\n\1- .*)*", linha,
                                 texto, count=1, flags=re.M)
         if trocou:
             continue

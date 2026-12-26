@@ -135,6 +135,41 @@ def postar_sem_trava(video: Path, quando: datetime | dict | None, redes: list[st
     return res
 
 
+def _canais_de_verdade(rede: str) -> set[str]:
+    """Os canais do Buffer que os cortes de verdade usam nessa rede: o padrão e as contas dos presets."""
+    from clipper import config, presets
+    ids = {buffer.canal_id(rede)}
+    for p, _ in presets.ativos(presets.pasta(config.ARQUIVO)):
+        conta = p["publicacao"]["contas"].get(rede)
+        if conta:
+            try:
+                ids.add(buffer.canal_id(rede, conta))
+            except buffer.ErroBuffer:
+                pass
+    return ids
+
+
+def postar_teste(video: Path, conta: str, redes: list[str], quando: datetime | None = None) -> dict:
+    """Post de teste antes de ligar as contas de verdade: manda o corte só pro canal `conta` do Buffer. Recusa o canal
+    padrão e os dos presets ativos, e não entra no registro (o corte continua livre pra ir pra conta de verdade)."""
+    conta = (conta or "").strip()
+    if not conta:
+        raise RuntimeError("Diga o canal de teste do Buffer (--conta NOME).")
+    corte = Corte.do_arquivo(video)
+    corte.conta = lambda rede: conta        # só neste envio: a ficha e o preset ficam como estão
+    res = {}
+    with trava_postagem():
+        for nome in redes:
+            try:
+                if buffer.canal_id(nome, conta) in _canais_de_verdade(nome):
+                    raise RuntimeError(f"{conta} é um canal de verdade ({nome}): o teste vai pra uma conta separada")
+                res[nome] = f"ok ({REDES[nome].postar(corte, quando)})"
+            except Exception as e:
+                res[nome] = f"ERRO: {e}"
+            registrar_envio(video, nome, f"[teste em {conta}] {res[nome]}")
+    return res
+
+
 def status(ultimos: int = 15) -> list[dict]:
     """Situação no Buffer de cada post registrado: agendado / enviando / publicado / erro, com o link."""
     reg, out, mudou, canais = ler_registro(), [], False, {}

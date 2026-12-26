@@ -1,0 +1,36 @@
+# Exemplo: cortes de podcasts (episódios longos, conversa sentada). Copie pra presets\podcasts.yaml e ponha as fontes.
+# Chave que faltar vale o presets\exemplos\modelo.yaml.
+
+nome: podcasts
+ativo: on
+tratamento: longo
+
+fontes:
+  canais: []              # ex.: - https://www.youtube.com/@seupodcast
+  links: []               # episódios soltos (cada link entra uma vez só)
+  pastas: []
+
+escolha:
+  cortes_por_dia: 3
+  novos_por_dia: 2
+  nota_minima: 80
+  max_por_video: 2
+  dias_novo: 14           # podcast envelhece devagar
+  videos_por_rodada: 3
+  picos_por_live: 12
+
+texto:
+  tom: "direto e curioso; o título promete a resposta sem entregar"
+  tipos: [história, opinião polêmica, conselho, dado curioso, convidado, piada]
+  hashtags_base: "#podcast #cortes"
+  credito: "🎥 Créditos: {canal} — {link}"
+  regras: |
+    O corte precisa se sustentar sozinho: quem não viu o episódio entende do que estão falando.
+    Prefira o trecho com começo, virada e fecho (pergunta, resposta, reação).
+    Nota baixa pra conversa que depende de algo dito antes ou que termina sem conclusão.
+
+estilo:
+  layout: desfocado       # câmera de podcast já é horizontal: o vídeo inteiro sobre ele mesmo desfocado
+
+publicacao:
+  auto_publish: on

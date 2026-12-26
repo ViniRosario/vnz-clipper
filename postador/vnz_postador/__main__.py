@@ -40,6 +40,12 @@ def cmd_postar(a) -> None:
     sys.exit(0 if mostrar(acoes.postar_em_todas(Path(a.video), quando, a.redes.split(","))) else 1)
 
 
+def cmd_teste(a) -> None:
+    quando = datetime.strptime(a.quando, "%Y-%m-%d %H:%M").replace(tzinfo=acoes.BAHIA) if a.quando else None
+    print(f"{Path(a.video).name} -> teste em {a.conta}")
+    sys.exit(0 if mostrar(acoes.postar_teste(Path(a.video), a.conta, a.redes.split(","), quando)) else 1)
+
+
 def cmd_agendar(a) -> None:
     """agendar (um dia) e auto (a fila toda) usam o mesmo plano: próximos horários livres, regras anti-spam."""
     regras = auto.ler_regras()
@@ -86,6 +92,12 @@ def main() -> None:
     s.add_argument("--quando", help='"AAAA-MM-DD HH:MM" no horário da Bahia')
     s.add_argument("--redes", default="tiktok,instagram,youtube")
     s.set_defaults(f=cmd_postar)
+    s = sub.add_parser("teste", help="post de teste num canal separado (não conta como postado)")
+    s.add_argument("video")
+    s.add_argument("--conta", required=True, help="o canal de teste no Buffer (nome ou id)")
+    s.add_argument("--quando", help='"AAAA-MM-DD HH:MM" no horário da Bahia (padrão: agora)')
+    s.add_argument("--redes", default="youtube")
+    s.set_defaults(f=cmd_teste)
     s = sub.add_parser("agendar")
     s.add_argument("--dia", help="AAAA-MM-DD (padrão: hoje)")
     s.add_argument("--horarios", help="ex.: 12:00,18:00,21:00 (padrão: o do config.yaml)")

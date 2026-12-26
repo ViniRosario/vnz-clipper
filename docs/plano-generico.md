@@ -2,7 +2,8 @@
 
 Status: aprovado em 2026-12-25. Feito: etapas 1 (motor de presets), 2 (textos e IA do preset), 3 (fontes e fila),
 4 (tratamento curto), 5 (estilo por preset), 6 (publicação por preset e padrão automático), 7 (operação contínua)
-e 8 (telas do app). Próxima: 9.
+8 (telas do app) e 9 (validação: testes ponta a ponta dos três tipos e rodada real com `--simular`; o post de teste
+ficou pronto como `vnz_postador teste` e espera uma conta de teste conectada no Buffer).
 
 ## 1. Diagnóstico do projeto atual
 

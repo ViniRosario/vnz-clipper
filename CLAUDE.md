@@ -30,6 +30,8 @@
 - O app lê presets, fila por etapa e falhas por `clipper/painel.py` (só leitura). Mudar preset pelo app é com
   `presets.trocar` (mantém os comentários) e sempre conferido antes de gravar; nome de arquivo passa por
   `painel.arquivo_preset` (nada de caminho).
+- Post de teste: `vnz_postador teste VIDEO --conta CANAL` (`acoes.postar_teste`). Nunca vai pro canal padrão nem pros
+  dos presets ativos e não entra no `postados.json`. Fluxo dos três tipos de preset: `tests/test_ponta_a_ponta.py`.
 - Testes (na raiz): `app\backend\.venv\Scripts\python -X utf8 -m unittest discover -s tests -t .`. Nenhum teste pode falar
   com o Buffer: use redes de mentira, como em `tests/test_postagem.py`.
 - Segredos só no `.env` (modelo em `.env.example`). Repo público: nunca commitar tokens.

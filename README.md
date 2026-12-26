@@ -115,7 +115,7 @@ O modo manual (app e skill) continua igual, e o automático nunca posta um corte
   intervalo e, se ele limitar, espera o tempo que ele pedir (até 2 min) e tenta de novo.
 - `tratamento: curto` (memes, clipes): o vídeo vai inteiro, sem corte seco nem gancho, mantendo o timing. Antes confere
   duração (`duracao_min`/`duracao_max`) e resolução (`altura_min`); o que não serve sai da fila. Exemplo em
-  `presets\exemplos\memes.yaml`.
+  `presets\exemplos\memes.yaml`. Pra podcasts (episódios longos, layout desfocado): `presets\exemplos\podcasts.yaml`.
 - Seção `estilo` do preset: layout (`tweet`, `classico`, `tela_cheia`, `desfocado` ou `template` com uma imagem sua),
   logo do tweet, legenda, título na tela, corte seco, volume normalizado, marca d'água (texto ou imagem) e a capa
   (`auto` escolhe o quadro mais nítido do começo; vai pra ficha como `capa_ms` e o postador manda pro Buffer).
@@ -130,6 +130,19 @@ O modo manual (app e skill) continua igual, e o automático nunca posta um corte
 - Limpeza (uma vez por dia): pasta de trabalho parada há 7 dias é apagada (a de corte na reserva só perde os downloads)
   e log com mais de 30 dias também. Os cortes prontos nunca são apagados.
 - Lives com restrição de idade são puladas (o YouTube só libera com login).
+
+**Antes de ligar uma conta nova: post de teste.** Crie uma conta separada (ex.: um canal do YouTube só pra teste),
+conecte no Buffer e mande um corte pronto só pra ela:
+
+```
+cd postador
+..\app\backend\.venv\Scripts\python -m vnz_postador canais
+..\app\backend\.venv\Scripts\python -m vnz_postador teste "CAMINHO\01 - TITULO.mp4" --conta NOME_DO_CANAL_DE_TESTE --redes youtube
+```
+
+O `teste` recusa o canal padrão e os canais dos presets ligados, e não marca o corte como postado (ele continua indo
+pra conta de verdade no horário dele). Pra ver tudo sem postar: `python -m clipper.worker --simular` (uma volta
+inteira; em POSTAR só mostra os horários).
 
 Testes: `app\backend\.venv\Scripts\python -m unittest discover -s tests -t .`
 

@@ -100,8 +100,9 @@ def id_arquivo(arq: Path) -> str:
     return f"arq-{h.hexdigest()[:16]}"
 
 
-def listar_pastas(pastas: list[str], banco: Banco, log, duracao=duracao_arquivo, cfg: dict | None = None) -> list[dict]:
+def listar_pastas(pastas: list[str], banco: Banco, log, duracao=None, cfg: dict | None = None) -> list[dict]:
     """Vídeos novos das pastas monitoradas. Os já conhecidos (mesmo conteúdo) ficam de fora."""
+    duracao = duracao or duracao_arquivo
     out = {}
     for pasta in pastas:
         p = Path(os.path.expandvars(pasta)).expanduser()
@@ -195,7 +196,7 @@ def _abrir(banco: Banco, v: dict, log, rodar: Ytdlp) -> bool:
 
 
 def atualizar(cfg: dict, banco: Banco, hoje: date, log=print, rodar: Ytdlp = ytdlp,
-              duracao=duracao_arquivo, com_canais: bool = True) -> None:
+              duracao=None, com_canais: bool = True) -> None:
     """com_canais=False (volta do worker fora da hora dos canais): só links e pastas, sem listar nem abrir vídeos
     dos canais (é o que demora e o que faz o YouTube limitar)."""
     preset = cfg.get("preset") or ""

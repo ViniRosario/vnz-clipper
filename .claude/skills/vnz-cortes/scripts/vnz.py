@@ -1699,7 +1699,9 @@ def escrever_textos(pasta, base, m, info, dur, arquivos, capa_ms=None):
              "fonte": fonte, "video": info.get("titulo"), "canal": info.get("canal"), "inicio": m["inicio"],
              "fim": m["fim"], "duracao_s": round(dur), "nota": m.get("nota"), "tipo": m.get("tipo", ""),
              "porque": m.get("porque", ""), "titulo": m["titulo"], "legenda": m.get("post") or frase(m["titulo"]),
-             "hashtags": m.get("hashtags", ""), "criado_em": dt.datetime.now().isoformat(timespec="seconds")}
+             "hashtags": m.get("hashtags", ""), "criado_em": dt.datetime.now().isoformat(timespec="seconds"),
+             # de qual preset é: o postador usa a conta e a cadência dele
+             "preset": auto.get("preset") or _PRESET.get("preset") or None}
     if capa_ms is not None:
         ficha["capa_ms"] = capa_ms
     (pasta / f"{base}.json").write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")

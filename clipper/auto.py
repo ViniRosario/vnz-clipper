@@ -142,7 +142,7 @@ def postar(cfg: dict, log, simular: bool = False) -> bool:
         sairam = sum(1 for i in plano if i["agendado"])
         log("nenhum corte aprovado esperando postagem" if not plano and not sem_vaga else
             f"{sairam} corte(s) agendado(s) no Buffer"
-            + (f"; {len(erros)} envio(s) falharam, tento de novo na próxima rodada" if erros else ""))
+            + (f"; {len(erros)} envio(s) falharam, tento de novo mais tarde (15 min, 1 h, 4 h)" if erros else ""))
     if sem_vaga:
         log(f"{len(sem_vaga)} aprovado(s) sem horário livre até daqui a {cfg['dias_a_frente']} dia(s): fica(m) pra depois")
     return not erros

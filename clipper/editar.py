@@ -64,7 +64,8 @@ def editar(cfg: dict, banco: Banco, hoje: date, pasta_cortes: Path, montar: Mont
         log(f"montando {len(cortes)} corte(s) de {video['titulo']}")
         try:
             montar(video["pasta"], [{**c["momento"], "auto": {"id": c["id"], "origem": c["origem"],
-                                                              "aprovacao": aprovacao}} for c in cortes])
+                                                              "aprovacao": aprovacao,
+                                                              "preset": cfg.get("preset") or None}} for c in cortes])
         except Exception as e:              # um vídeo com problema não derruba os outros
             motivo = str(e)[:250]
             log(f"deu erro na montagem, sigo com o próximo: {e}")

@@ -95,6 +95,11 @@ O modo manual (app e skill) continua igual, e o automático nunca posta um corte
   (`auto_publish: off` = modo revisão). Modelo comentado em `presets\exemplos\modelo.yaml`; o do Coringa em
   `presets\exemplos\lives-coringa.yaml`. Vários presets podem ficar ativos: cada um tem a própria cota do dia.
 - Vídeo ou corte que falha espera 5 min, 30 min e 2 h antes de tentar de novo; na 3ª falha sai da fila.
+- Postagem por preset (`publicacao` no preset): `contas` diz em qual canal do Buffer cada rede posta (nome ou id; vazio
+  = a conta padrão) e `cadencia` troca redes, horários, posts por dia e distância daquele preset. Os limites valem por
+  conta + rede: presets na mesma conta dividem os horários. Rede que falha no envio espera 15 min, 1 h e 4 h antes de
+  tentar sozinha (o botão do app tenta na hora); depois de 5 falhas só vai pelo botão. Os pedidos ao Buffer têm 1 s de
+  intervalo e, se ele limitar, espera o tempo que ele pedir (até 2 min) e tenta de novo.
 - `tratamento: curto` (memes, clipes): o vídeo vai inteiro, sem corte seco nem gancho, mantendo o timing. Antes confere
   duração (`duracao_min`/`duracao_max`) e resolução (`altura_min`); o que não serve sai da fila. Exemplo em
   `presets\exemplos\memes.yaml`.

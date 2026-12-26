@@ -132,10 +132,11 @@ class TestPostar(Postagem):
     def test_resumo_nao_diz_que_mandou_o_que_falhou(self):
         self.corte(1)
         self.corte(2)
+        self.sem_espera()
         self.quebradas = set(config.REDES)
         self.rodar()
-        self.assertEqual(self.log[-1], "0 corte(s) agendado(s) no Buffer; 6 envio(s) falharam, tento de novo na próxima "
-                                       "rodada")
+        self.assertEqual(self.log[-1], "0 corte(s) agendado(s) no Buffer; 6 envio(s) falharam, tento de novo mais tarde "
+                                       "(15 min, 1 h, 4 h)")
         self.quebradas = {"tiktok"}
         self.rodar()
         self.assertTrue(self.log[-1].startswith("2 corte(s) agendado(s) no Buffer; 2 envio(s) falharam"), self.log[-1])

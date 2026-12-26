@@ -154,6 +154,29 @@ def _migrar(arquivo: Path) -> dict:
     return _conferir(novo, arquivo)
 
 
+def conferir_cadencia(cad: dict, nome_arquivo: str) -> dict:
+    """A cadência de um preset (só as chaves escritas; o resto vale o global), com as mesmas regras do global."""
+    out = {}
+    if "redes" in cad:
+        out["redes"] = _lista(cad["redes"])
+        if not out["redes"] or set(out["redes"]) - set(REDES):
+            raise ErroConfig(f"{nome_arquivo}: redes da cadência precisa ter só estas: {', '.join(REDES)}")
+    if "horarios_postagem" in cad:
+        try:
+            out["horarios_postagem"] = ",".join(sorted({_hora(h) for h in _lista(cad["horarios_postagem"])}))
+        except ValueError:
+            out["horarios_postagem"] = ""
+        if not out["horarios_postagem"]:
+            raise ErroConfig(f"{nome_arquivo}: horarios da cadência precisa ser no formato 12:00,18:00")
+    for k in ("posts_por_dia", "intervalo_h"):
+        if k in cad:
+            mini, maxi = LIMITES[k]
+            if isinstance(cad[k], bool) or not isinstance(cad[k], int) or not mini <= cad[k] <= maxi:
+                raise ErroConfig(f"{nome_arquivo}: {k} da cadência precisa ser um número inteiro de {mini} a {maxi}")
+            out[k] = cad[k]
+    return out
+
+
 def _lista(v) -> list[str]:
     """Aceita [a, b] ou "a, b"."""
     return [x for x in (str(x).strip() for x in (v if isinstance(v, list) else str(v or "").split(","))) if x]

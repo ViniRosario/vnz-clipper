@@ -21,7 +21,7 @@ class Corte:
     legenda: str = ""         # legenda do TikTok / Reels
     pergunta: str = ""        # pergunta pra fixar nos comentários
     hashtags: list[str] = field(default_factory=list)
-    rodape: str = ""          # crédito da live + "Segue o @vnzcortes7"
+    rodape: str = ""          # crédito da fonte + o rodapé do preset ("Segue o @seucanal")
 
     @property
     def video_ig(self) -> Path | None:
@@ -42,6 +42,19 @@ class Corte:
             return f if isinstance(f, dict) else {}
         except (OSError, ValueError):
             return {}
+
+    def preset(self) -> dict | None:
+        """O preset que fez o corte (ficha), ligado ou não. None: corte antigo, manual sem preset, ou preset apagado."""
+        nome = self.ficha().get("preset")
+        if not nome:
+            return None
+        from clipper import config, presets
+        return presets.achar(nome, presets.pasta(config.ARQUIVO))
+
+    def conta(self, rede: str) -> str:
+        """O canal do Buffer dessa rede no preset do corte. "" = o padrão (do .env, ou o primeiro daquela rede)."""
+        p = self.preset()
+        return p["publicacao"]["contas"].get(rede, "") if p else ""
 
     def capa_ms(self) -> int:
         """O quadro da capa que a skill escolheu (ficha); corte antigo ou sem ficha: 1 s, como sempre foi."""

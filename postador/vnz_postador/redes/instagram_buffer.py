@@ -14,5 +14,6 @@ def postar(corte: Corte, agendar_para: datetime | None = None) -> str:
     meta = {"instagram": {"type": buffer.Enum("reel"), "shouldShareToFeed": True,
                           "firstComment": (corte.pergunta or None) if comentario else None}}
     # Reels com borda perde alcance: usa a versão em tela cheia (_ig.mp4) quando a skill gerou uma
-    return buffer.criar_post(buffer.canal_id("instagram"), corte.texto_curto()[:2200], corte.video_ig or corte.video,
+    canal = buffer.canal_id("instagram", corte.conta("instagram"))     # a conta do preset do corte
+    return buffer.criar_post(canal, corte.texto_curto()[:2200], corte.video_ig or corte.video,
                              meta, agendar_para, capa_ms=corte.capa_ms())

@@ -8,7 +8,9 @@
   postador trabalham em cima dessa pasta.
 - O `.json` é a ficha do corte (fonte, trecho, nota, legenda, aprovação). É gravado antes do `.txt`, porque o `.txt` avisa
   que o corte está pronto. Corte com ficha `pendente` nunca pode ser postado sozinho.
-- Cada rede no postador tem `postar(corte, agendar_para=None) -> str`. Mantenha essa interface.
+- Cada rede no postador tem `postar(corte, agendar_para=None) -> str`. Mantenha essa interface. A conta vem do
+  preset do corte (`corte.conta(rede)`, pela ficha); os limites do planejador valem por conta + rede. Todo pedido ao
+  Buffer passa por `buffer._pedir` (intervalo mínimo e espera no 429).
 - Config em dois níveis, lida por `clipper/config.py` (`config.ler()` devolve tudo junto, com os nomes de sempre):
   `config.yaml` (global: modo e postagem; fora do Git; modelo em `config.example.yaml`) e um preset por nicho em
   `presets/NOME.yaml` (fontes, tratamento, escolha, texto, estilo, aprovação; fora do Git; modelo em

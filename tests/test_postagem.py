@@ -60,6 +60,12 @@ class Postagem(unittest.TestCase):
     def postados(self):
         return sorted((n, rede) for n, rede, _ in self.posts)
 
+    def sem_espera(self):
+        """A rede que falhou pode tentar de novo já (a espera tem teste próprio)."""
+        p = mock.patch.object(acoes, "ESPERAS", [timedelta(0)] * 3)
+        p.start()
+        self.addCleanup(p.stop)
+
 
 class TestRegras(Postagem):
     def test_regras_vem_do_config_e_o_app_grava_nele(self):
@@ -84,6 +90,7 @@ class TestAgendar(Postagem):
             self.assertGreater(horas[0], AGORA)
 
     def test_uma_rede_falhar_nao_para_as_outras_e_so_ela_e_tentada_depois(self):
+        self.sem_espera()
         self.corte(1)
         self.quebradas = {"instagram"}
         log = []

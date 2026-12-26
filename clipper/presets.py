@@ -34,7 +34,7 @@ PADRAO = {
     "estilo": {"layout": "tweet", "template": "", "logo": "", "versao_ig": True, "legenda": True,
                "titulo_na_tela": True, "cortar_silencio": True, "normalizar_audio": True, "marca_dagua": "",
                "desfocar_overlay": True, "capa": "auto"},
-    "publicacao": {"auto_publish": True},
+    "publicacao": {"auto_publish": True, "contas": {}, "cadencia": {}},
 }
 SECAO = {folha: secao for secao, d in PADRAO.items() if isinstance(d, dict) for folha in d}
 LIMITES = {"cortes_por_dia": (1, 10), "novos_por_dia": (0, 10), "nota_minima": (0, 100), "max_por_video": (1, 10),
@@ -43,7 +43,9 @@ LIMITES = {"cortes_por_dia": (1, 10), "novos_por_dia": (0, 10), "nota_minima": (
 TRATAMENTOS = ("longo", "curto")
 LAYOUTS = ("tweet", "classico", "tela_cheia", "desfocado", "template")
 IMAGENS = (".png", ".jpg", ".jpeg", ".webp")
-CAMINHOS = ("template", "logo", "marca_dagua")         # podem ser caminho de imagem (relativo à pasta do preset)
+CAMINHOS = ("template", "logo", "marca_dagua")
+CADENCIA = {"redes": "redes", "horarios": "horarios_postagem", "posts_por_dia": "posts_por_dia",
+            "intervalo_h": "intervalo_h"}           # cadência do preset -> chave global que ela troca         # podem ser caminho de imagem (relativo à pasta do preset)
 # o que o resto do código lê do preset, com os nomes de sempre (config.ler() devolve tudo junto com o global)
 PLANAS = ["preset", "tratamento", *PADRAO["fontes"], *PADRAO["escolha"], *PADRAO["texto"], *PADRAO["estilo"],
           "modo_aprovacao"]
@@ -144,6 +146,18 @@ def conferir(texto: str, nome_arquivo: str) -> dict:
     for k in ("template", "logo"):
         if es[k] and not es[k].lower().endswith(IMAGENS):
             raise config.ErroConfig(f"{nome_arquivo}: {k} precisa ser uma imagem ({', '.join(IMAGENS)})")
+    pub = p["publicacao"]
+    contas = pub["contas"] or {}
+    if not isinstance(contas, dict) or set(contas) - set(config.REDES) or \
+            not all(isinstance(v, str) for v in contas.values()):
+        raise config.ErroConfig(f"{nome_arquivo}: contas precisa ser rede: canal do Buffer (redes: "
+                                f"{', '.join(config.REDES)}), ex.: tiktok: memesdodia")
+    pub["contas"] = {k: v.strip() for k, v in contas.items() if v and v.strip()}
+    cad = pub["cadencia"] or {}
+    if not isinstance(cad, dict) or set(cad) - set(CADENCIA):
+        raise config.ErroConfig(f"{nome_arquivo}: cadencia só aceita {', '.join(CADENCIA)}")
+    pub["cadencia"] = config.conferir_cadencia({CADENCIA[k]: v for k, v in cad.items() if v not in (None, "", [])},
+                                               nome_arquivo)
     capa = es["capa"]
     if isinstance(capa, bool) or not (capa in ("auto", "inicio") or isinstance(capa, (int, float)) and capa >= 0):
         raise config.ErroConfig(f"{nome_arquivo}: capa precisa ser auto, inicio ou o segundo do vídeo (ex.: 2.5)")
@@ -165,6 +179,19 @@ def ler(arquivo: Path) -> dict:
     return p
 
 
+def achar(nome: str, onde: Path) -> dict | None:
+    """O preset com esse nome, ligado ou não (um corte feito por um preset que você desligou continua indo pra conta
+    dele). None se não existe ou está quebrado."""
+    for arq in arquivos(onde):
+        try:
+            p = ler(arq)
+        except config.ErroConfig:
+            continue
+        if p["nome"] == nome:
+            return p
+    return None
+
+
 def ativos(onde: Path) -> list[tuple[dict, Path]]:
     """Os presets ligados e os arquivos deles, em ordem alfabética do arquivo. Dois com o mesmo nome: ErroConfig."""
     ligados = [(p, arq) for arq in arquivos(onde) for p in [ler(arq)] if p["ativo"]]
@@ -184,7 +211,8 @@ def ativo(onde: Path) -> tuple[dict | None, Path | None]:
 def achatar(p: dict) -> dict:
     """Preset -> as chaves de sempre (canais, cortes_por_dia, modo_aprovacao...), que o resto do código já lê."""
     return {"preset": p["nome"], "tratamento": p["tratamento"], **p["fontes"], **p["escolha"], **p["texto"],
-            **p["estilo"], "modo_aprovacao": not p["publicacao"]["auto_publish"]}
+            **p["estilo"], "contas": p["publicacao"]["contas"], "cadencia": p["publicacao"]["cadencia"],
+            "modo_aprovacao": not p["publicacao"]["auto_publish"]}
 
 
 # o que a skill (vnz.py) lê do preset.json, com os nomes do config.json dela

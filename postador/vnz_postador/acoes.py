@@ -16,6 +16,8 @@ BAHIA = timezone(timedelta(hours=-3))   # horário da Bahia (sem horário de ver
 TRAVA = Path.home() / "vnz-cortes" / "postagem.lock"
 LOGS = Path.home() / "vnz-cortes" / "logs"    # postagem-AAAA-MM.log: o motivo de cada erro, mesmo com o app fechado
 PERTO = timedelta(minutes=45)
+ESPERAS = [timedelta(minutes=15), timedelta(hours=1), timedelta(hours=4)]   # depois da 1ª, 2ª, 3ª+ falha
+MAX_FALHAS = 5                          # depois disso a rede daquele corte só vai pelo botão (você vê o erro antes)
 ESPERA = 2 * 60 * 20                    # até 20 min (a trava tenta 2x por segundo): é o tempo de subir vários vídeos
 
 
@@ -38,6 +40,37 @@ def ler_registro() -> dict:
 
 def salvar_registro(reg: dict) -> None:
     _arq_registro().write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+# ---- falhas de envio (postagem_falhas.json): a rede que falhou espera um pouco antes de tentar de novo sozinha
+def _arq_falhas() -> Path:
+    return pasta_cortes() / "postagem_falhas.json"
+
+
+def ler_falhas() -> dict:
+    """{chave do corte: {rede: {"tentativas": N, "proxima": iso, "erro": texto}}}"""
+    try:
+        return json.loads(_arq_falhas().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _marcar_falha(falhas: dict, video: Path, rede: str, erro: str, agora: datetime) -> None:
+    f = falhas.setdefault(chave(video), {}).setdefault(rede, {"tentativas": 0})
+    f["tentativas"] += 1
+    f["proxima"] = (agora + ESPERAS[min(f["tentativas"], len(ESPERAS)) - 1]).isoformat(timespec="minutes")
+    f["erro"] = erro[:300]
+
+
+def pode_tentar(falhas: dict, video: Path, rede: str, agora: datetime) -> bool:
+    """Sozinho, só depois da espera e até MAX_FALHAS. (O botão do app tenta na hora, sempre.)"""
+    f = falhas.get(chave(video), {}).get(rede)
+    return not f or f["tentativas"] < MAX_FALHAS and datetime.fromisoformat(f["proxima"]) <= agora
+
+
+def conta_chave(conta: str) -> str:
+    """Como a conta entra na conta dos limites: o mesmo texto (sem diferença de maiúscula) = a mesma conta."""
+    return (conta or "").strip().lower()
 
 
 def registrar_envio(video: Path, rede: str, resultado: str) -> None:
@@ -65,7 +98,7 @@ def postar_sem_trava(video: Path, quando: datetime | dict | None, redes: list[st
     """Agenda o vídeo em cada rede que ainda não tem. quando: um horário pra todas, ou {rede: horário} (a postagem
     automática sorteia um minuto diferente por rede). Devolve {rede: "ok id" | "já agendado" | "ERRO ..."}."""
     corte = Corte.do_arquivo(video)
-    reg = ler_registro()
+    reg, falhas = ler_registro(), ler_falhas()
     feito = reg.setdefault(chave(video), {})
     res = {}
     for nome in redes:
@@ -75,12 +108,18 @@ def postar_sem_trava(video: Path, quando: datetime | dict | None, redes: list[st
         q = quando.get(nome) if isinstance(quando, dict) else quando
         try:
             pid = REDES[nome].postar(corte, q)
-            feito[nome] = {"id": pid, "quando": (q or datetime.now(BAHIA)).isoformat(timespec="minutes")}
+            feito[nome] = {"id": pid, "quando": (q or datetime.now(BAHIA)).isoformat(timespec="minutes"),
+                           "conta": conta_chave(corte.conta(nome))}
             salvar_registro(reg)
             res[nome] = f"ok ({pid})"
+            falhas.get(chave(video), {}).pop(nome, None)
         except Exception as e:  # uma rede falhar não impede as outras
             res[nome] = f"ERRO: {e}"
+            _marcar_falha(falhas, video, nome, str(e), datetime.now(BAHIA))
         registrar_envio(video, nome, res[nome])
+    falhas = {k: v for k, v in falhas.items() if v}
+    if falhas or _arq_falhas().exists():
+        _arq_falhas().write_text(json.dumps(falhas, ensure_ascii=False, indent=2), encoding="utf-8")
     return res
 
 

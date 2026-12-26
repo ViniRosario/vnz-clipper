@@ -7,6 +7,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -20,6 +22,40 @@ UPLOAD = "https://uploads.buffer.com/uploads"
 
 class ErroBuffer(RuntimeError):
     pass
+
+
+# ---- limite de requisições: no mínimo INTERVALO s entre dois pedidos (de qualquer thread) e, se o Buffer pedir pra
+# esperar (429), espera o Retry-After e tenta de novo, até ESPERA_MAX; passou disso, desiste e fica pra próxima vez.
+INTERVALO = 1.0
+ESPERA_MAX = 120
+TENTATIVAS_429 = 3
+_ultimo = [0.0]
+_vez = threading.Lock()
+
+
+def _pedir(url: str, arquivo: Path | None = None, **kw) -> requests.Response:
+    """requests.post com o limite acima. arquivo: o corpo é esse arquivo (aberto de novo a cada tentativa)."""
+    for tentativa in range(TENTATIVAS_429 + 1):
+        with _vez:
+            falta = _ultimo[0] + INTERVALO - time.monotonic()
+            if falta > 0:
+                time.sleep(falta)
+            _ultimo[0] = time.monotonic()
+        if arquivo is not None:
+            with open(arquivo, "rb") as f:
+                r = requests.post(url, data=f, **kw)
+        else:
+            r = requests.post(url, **kw)
+        if r.status_code != 429:
+            return r
+        try:
+            espera = int(r.headers.get("Retry-After", "60"))
+        except ValueError:
+            espera = 60
+        if espera > ESPERA_MAX or tentativa == TENTATIVAS_429:
+            raise ErroBuffer(f"Buffer: limite de requisições atingido, tento de novo mais tarde (pediu {espera}s).")
+        time.sleep(espera)
+    raise ErroBuffer("Buffer: limite de requisições atingido.")
 
 
 class Enum(str):
@@ -51,11 +87,8 @@ def _token() -> str:
 
 
 def gql(consulta: str) -> dict:
-    r = requests.post(API, json={"query": consulta}, timeout=60,
-                      headers={"Authorization": f"Bearer {_token()}", "Content-Type": "application/json"})
-    if r.status_code == 429:
-        espera = int(r.headers.get("Retry-After", "60"))
-        raise ErroBuffer(f"Buffer: limite de requisições atingido, tente de novo em {espera}s.")
+    r = _pedir(API, json={"query": consulta}, timeout=60,
+               headers={"Authorization": f"Bearer {_token()}", "Content-Type": "application/json"})
     if r.status_code == 401:
         raise ErroBuffer("Buffer recusou a chave (401). Confira o BUFFER_ACCESS_TOKEN no .env.")
     r.raise_for_status()
@@ -83,12 +116,22 @@ def canais() -> list[dict]:
     return gql(q)["channels"]
 
 
-def canal_id(servico: str) -> str:
-    """ID do canal da rede (tiktok/instagram/youtube): do .env (BUFFER_CANAL_TIKTOK...) ou achado pela conta."""
+def canal_id(servico: str, conta: str = "") -> str:
+    """ID do canal da rede (tiktok/instagram/youtube). conta (do preset): o id do canal, ou o nome dele no Buffer.
+    Sem conta: do .env (BUFFER_CANAL_TIKTOK...) ou o primeiro canal daquela rede."""
+    conta = (conta or "").strip()
+    if re.fullmatch(r"[0-9a-f]{24}", conta):
+        return conta
     fixo = os.getenv(f"BUFFER_CANAL_{servico.upper()}", "").strip()
-    if fixo:
+    if fixo and not conta:
         return fixo
     achados = [c for c in canais() if str(c.get("service", "")).lower() == servico]
+    if conta:
+        nome = conta.lstrip("@").lower()
+        achados = [c for c in achados if nome in (str(c.get("name") or "").lstrip("@").lower(),
+                                                   str(c.get("displayName") or "").lstrip("@").lower())]
+        if not achados:
+            raise ErroBuffer(f"Não achei o canal {conta} de {servico} no Buffer (confira o nome em contas, no preset).")
     if not achados:
         raise ErroBuffer(f"Nenhum canal de {servico} conectado no Buffer. Conecte em publish.buffer.com.")
     if achados[0].get("isDisconnected"):
@@ -104,14 +147,13 @@ def enviar_video(caminho: Path) -> str:
     if tam > 100 * 1024 * 1024:
         raise ErroBuffer("Vídeo maior que 100 MB: o upload simples do Buffer não aceita.")
     b64 = lambda s: base64.b64encode(s.encode("utf-8")).decode()  # noqa: E731
-    with open(caminho, "rb") as f:
-        r = requests.post(UPLOAD, data=f, timeout=600, headers={
-            "Authorization": f"Bearer {_token()}",
-            "Tus-Resumable": "1.0.0",
-            "Content-Type": "application/offset+octet-stream",
-            "Upload-Length": str(tam),
-            "Upload-Metadata": f"filename {b64(caminho.name)},organizationId {b64(organizacao_id())}",
-        })
+    r = _pedir(UPLOAD, arquivo=caminho, timeout=600, headers={
+        "Authorization": f"Bearer {_token()}",
+        "Tus-Resumable": "1.0.0",
+        "Content-Type": "application/offset+octet-stream",
+        "Upload-Length": str(tam),
+        "Upload-Metadata": f"filename {b64(caminho.name)},organizationId {b64(organizacao_id())}",
+    })
     if r.status_code not in (200, 201, 202):
         raise ErroBuffer(f"Upload do vídeo falhou ({r.status_code}): {r.text[:300]}")
     dados = r.json()

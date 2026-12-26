@@ -64,3 +64,14 @@ publicacao:
   # on = o corte já sai aprovado e vai sozinho pro Buffer. off = modo revisão: espera você aprovar no app.
   # Conteúdo de terceiros sem permissão confirmada? Deixe off até ter a permissão.
   auto_publish: on
+  # Em qual canal do Buffer cada rede posta (o nome que aparece no Buffer, ou o id). Vazio = o do .env, ou o
+  # primeiro canal daquela rede. Dois presets na mesma conta: escreva igual nos dois, aí os limites são somados.
+  #   tiktok: memesdodia
+  #   instagram: memesdodia
+  contas: {}
+  # Cadência deste preset (vale por conta + rede). O que não escrever vale o config.yaml.
+  #   redes: [tiktok, youtube]
+  #   horarios: "11:00,19:00"
+  #   posts_por_dia: 2
+  #   intervalo_h: 3
+  cadencia: {}

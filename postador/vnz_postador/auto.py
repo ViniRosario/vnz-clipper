@@ -1,7 +1,9 @@
 """Postagem automática sem cara de spam: põe os cortes prontos nos próximos horários livres do Buffer.
 
 As regras ficam no config.yaml da raiz do repo, junto com as do modo automático (o app edita; o config.example.yaml
-explica cada uma). Aqui e na API do app elas usam os nomes curtos de CHAVES.
+explica cada uma). Aqui e na API do app elas usam os nomes curtos de CHAVES. O preset de cada corte (ficha) pode
+trocar a cadência (redes, horários, posts por dia, distância) e a conta de cada rede: os limites valem por conta +
+rede, então dois presets na mesma conta dividem os horários e dois em contas diferentes não se atrapalham.
 """
 from __future__ import annotations
 
@@ -48,13 +50,37 @@ def aviso(regras: dict) -> str:
             "distância.")
 
 
-def ocupacao(reg: dict) -> dict[str, list[datetime]]:
-    """Horários já usados em cada rede (agendados pelo app, à mão ou no automático)."""
-    oc: dict[str, list[datetime]] = {}
+def ocupacao(reg: dict) -> dict[tuple[str, str], list[datetime]]:
+    """Horários já usados em cada conta + rede (agendados pelo app, à mão ou no automático). Registro de antes das
+    contas por preset não tem "conta": foi tudo na conta padrão."""
+    oc: dict[tuple[str, str], list[datetime]] = {}
     for redes in reg.values():
         for nome, r in redes.items():
-            oc.setdefault(nome, []).append(datetime.fromisoformat(r["quando"]).astimezone(acoes.BAHIA))
+            oc.setdefault((r.get("conta", ""), nome), []).append(
+                datetime.fromisoformat(r["quando"]).astimezone(acoes.BAHIA))
     return oc
+
+
+class DoCorte:
+    """Regras e contas de cada corte (pelo preset da ficha), lidas uma vez por preset."""
+
+    def __init__(self, regras: dict):
+        self.regras, self.presets = regras, {}
+
+    def preset(self, video: Path) -> dict | None:
+        nome = Corte(video).ficha().get("preset") or ""
+        if nome not in self.presets:
+            self.presets[nome] = Corte(video).preset() if nome else None
+        return self.presets[nome]
+
+    def regras_de(self, video: Path) -> dict:
+        p = self.preset(video)
+        cad = p["publicacao"]["cadencia"] if p else {}
+        return {**self.regras, **{curta: cad[chave] for curta, chave in CHAVES.items() if chave in cad}}
+
+    def conta(self, video: Path, rede: str) -> str:
+        p = self.preset(video)
+        return acoes.conta_chave(p["publicacao"]["contas"].get(rede, "") if p else "")
 
 
 def cabe(t: datetime, usados: list[datetime], regras: dict) -> bool:
@@ -74,11 +100,13 @@ def horarios_base(agora: datetime, regras: dict) -> list[datetime]:
 
 
 def na_fila(agora: datetime, regras: dict, reg: dict, dia: date | None = None,
-            so_do_auto: bool = False) -> list[tuple[Path, list[str]]]:
+            so_do_auto: bool = False, do_corte: DoCorte | None = None) -> list[tuple[Path, list[str]]]:
     """Cortes que faltam postar e em quais redes. Mais novos primeiro (dia mais recente; dentro dele 01, 02...).
     Com dia (botão "Agendar o dia"): só os daquele dia, sem carência nem validade, porque você já revisou.
     so_do_auto: só os que o modo automático fez. Os dele não têm carência (você já aprovou, ou desligou a aprovação),
-    e o que está esperando aprovação nunca entra."""
+    e o que está esperando aprovação nunca entra. Rede que falhou há pouco espera (sem dia) antes de entrar de novo."""
+    do_corte = do_corte or DoCorte(regras)
+    falhas = acoes.ler_falhas() if not dia else {}
     raiz = acoes.pasta_cortes()
     if dia:
         pastas = [raiz / dia.isoformat()]
@@ -92,7 +120,8 @@ def na_fila(agora: datetime, regras: dict, reg: dict, dia: date | None = None,
             do_auto = Corte(video).ficha().get("id") is not None
             if video.stem.endswith("_ig") or Corte(video).pendente or (so_do_auto and not do_auto):
                 continue
-            faltam = [r for r in regras["redes"] if r not in reg.get(acoes.chave(video), {})]
+            faltam = [r for r in do_corte.regras_de(video)["redes"] if r not in reg.get(acoes.chave(video), {})
+                      and acoes.pode_tentar(falhas, video, r, agora)]
             if not faltam:
                 continue
             if not dia:
@@ -113,14 +142,16 @@ def planejar(agora: datetime | None = None, regras: dict | None = None, dia: dat
     regras = regras or ler_regras()
     reg = acoes.ler_registro()
     oc = ocupacao(reg)
-    bases = horarios_base(agora, regras)
+    do_corte = DoCorte(regras)
     plano, sem_vaga = [], []
-    for video, faltam in na_fila(agora, regras, reg, dia, so_do_auto):
-        for base in bases:
-            quando = {r: base + variacao(base, r, regras["variacao_min"]) for r in faltam}
-            if all(t > agora + ANTECEDENCIA and cabe(t, oc.get(r, []), regras) for r, t in quando.items()):
+    for video, faltam in na_fila(agora, regras, reg, dia, so_do_auto, do_corte):
+        rc = do_corte.regras_de(video)
+        contas = {r: do_corte.conta(video, r) for r in faltam}
+        for base in horarios_base(agora, rc):
+            quando = {r: base + variacao(base, r, rc["variacao_min"]) for r in faltam}
+            if all(t > agora + ANTECEDENCIA and cabe(t, oc.get((contas[r], r), []), rc) for r, t in quando.items()):
                 for r, t in quando.items():
-                    oc.setdefault(r, []).append(t)
+                    oc.setdefault((contas[r], r), []).append(t)
                 plano.append({"video": video, "quando": quando})
                 break
         else:

@@ -6,6 +6,8 @@
   python -m vnz_postador agendar [--dia AAAA-MM-DD] [--simular]   o mesmo, só com os cortes de um dia
   python -m vnz_postador postar VIDEO.mp4 [--quando "AAAA-MM-DD HH:MM"]   um vídeo só (sem --quando: agora)
   python -m vnz_postador status                      situação dos posts agendados (agendado / publicado / erro)
+  python -m vnz_postador youtube-login [--conta NOME]   login do Google pro YouTube direto (youtube_via: direto);
+                                                     grava o refresh token no .env. Uma vez por canal.
 """
 import argparse
 import sys
@@ -14,8 +16,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from . import RAIZ, acoes, auto, buffer
+from . import RAIZ, acoes, auto, buffer, youtube_api
 from .corte import Corte
+from .redes import youtube
 
 
 def mostrar(res: dict) -> bool:
@@ -29,7 +32,10 @@ def cmd_canais(_a) -> None:
     for c in buffer.canais():
         avisos = (" [DESCONECTADO]" if c.get("isDisconnected") else "") + (" [fila pausada]" if c.get("isQueuePaused") else "")
         print(f"  {c['service']:<10} {c.get('displayName') or c.get('name')}  id={c['id']}{avisos}")
-    faltando = [s for s in acoes.REDES if not any(str(c["service"]).lower() == s for c in buffer.canais())]
+    faltando = [s for s in acoes.REDES if not any(str(c["service"]).lower() == s for c in buffer.canais())
+                and not (s == "youtube" and youtube.via() == "direto")]
+    if youtube.via() == "direto":
+        print("YouTube: direto pela API do YouTube (youtube_via: direto), não pelo Buffer.")
     if faltando:
         print("Falta conectar no Buffer:", ", ".join(faltando))
 
@@ -71,6 +77,13 @@ def cmd_agendar(a) -> None:
     sys.exit(1 if erros else 0)
 
 
+def cmd_youtube_login(a) -> None:
+    canal = youtube_api.login(RAIZ / ".env", a.conta)
+    print(f"Pronto: {youtube_api.nome_env(a.conta)} gravado no .env, canal {canal}.")
+    if youtube.via() != "direto":
+        print("Pra postar por ele, ponha youtube_via: direto no config.yaml.")
+
+
 def cmd_status(_a) -> None:
     itens = acoes.status()
     if not itens:
@@ -108,6 +121,9 @@ def main() -> None:
     s.add_argument("--simular", action="store_true", help="só mostra o que seria agendado, sem postar")
     s.set_defaults(f=cmd_agendar, dia=None)
     sub.add_parser("status").set_defaults(f=cmd_status)
+    s = sub.add_parser("youtube-login", help="login do Google pro YouTube direto (grava o token no .env)")
+    s.add_argument("--conta", default="", help="a conta do preset (publicacao.contas.youtube); vazio = a padrão")
+    s.set_defaults(f=cmd_youtube_login)
     a = p.parse_args()
     try:
         a.f(a)

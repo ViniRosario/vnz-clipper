@@ -31,6 +31,7 @@ GLOBAL = {
     "validade_dias": 5,
     "postagem_automatica": False,
     "carencia_min": 30,
+    "youtube_via": "buffer",
     "volta_min": 30,
     "buscar_cada_h": 6,
     "limpar_trabalho_dias": 7,
@@ -41,6 +42,7 @@ LIMITES = {"posts_por_dia": (1, 10), "intervalo_h": (0, 12), "variacao_min": (0,
            "validade_dias": (1, 30), "carencia_min": (0, 1440), "volta_min": (10, 720), "buscar_cada_h": (1, 48),
            "limpar_trabalho_dias": (1, 90), "limpar_logs_dias": (7, 365), "espaco_minimo_gb": (0, 500)}
 MODOS = ("manual", "automatico")
+VIAS_YOUTUBE = ("buffer", "direto")         # direto = YouTube Data API, sem o Buffer (postador/README.md)
 REDES = ("tiktok", "instagram", "youtube")
 PRESET_MIGRADO = "principal"                # nome do preset criado com o que o config.yaml antigo tinha
 ANTIGOS = {"modo": "manual", "modo_aprovacao": True}     # padrões de antes dos presets (até 2026-12-25)
@@ -218,6 +220,8 @@ def _conferir(texto: str, arquivo: Path) -> dict:
             raise ErroConfig(f"{arquivo.name}: {k} precisa ser um número inteiro de {mini} a {maxi} (está {c[k]!r})")
     if c["modo"] not in MODOS:
         raise ErroConfig(f"{arquivo.name}: modo precisa ser {' ou '.join(MODOS)} (está {c['modo']!r})")
+    if c["youtube_via"] not in VIAS_YOUTUBE:
+        raise ErroConfig(f"{arquivo.name}: youtube_via precisa ser {' ou '.join(VIAS_YOUTUBE)} (está {c['youtube_via']!r})")
     if not isinstance(c["postagem_automatica"], bool):
         raise ErroConfig(f"{arquivo.name}: postagem_automatica precisa ser on ou off (está {c['postagem_automatica']!r})")
     try:

@@ -7,11 +7,12 @@ from pathlib import Path
 
 from clipper.trava import trava
 
-from . import buffer
+from . import buffer, youtube_api
 from .corte import Corte
-from .redes import instagram_buffer, tiktok_buffer, youtube_buffer
+from .redes import instagram_buffer, tiktok_buffer, youtube, youtube_direto
 
-REDES = {"tiktok": tiktok_buffer, "instagram": instagram_buffer, "youtube": youtube_buffer}
+# youtube: pelo Buffer ou direto pela API do YouTube, conforme youtube_via no config.yaml (redes/youtube.py)
+REDES = {"tiktok": tiktok_buffer, "instagram": instagram_buffer, "youtube": youtube}
 BAHIA = timezone(timedelta(hours=-3))   # horário da Bahia (sem horário de verão)
 TRAVA = Path.home() / "vnz-cortes" / "postagem.lock"
 LOGS = Path.home() / "vnz-cortes" / "logs"    # postagem-AAAA-MM.log: o motivo de cada erro, mesmo com o app fechado
@@ -149,6 +150,16 @@ def _canais_de_verdade(rede: str) -> set[str]:
     return ids
 
 
+def _conta_de_verdade_youtube(conta: str) -> bool:
+    """YouTube direto: cada conta é um refresh token no .env. A de verdade é a padrão e as dos presets ativos; e uma
+    conta de teste com o mesmo token de uma delas também é a de verdade."""
+    from clipper import config, presets
+    contas = {""} | {p["publicacao"]["contas"].get("youtube", "") for p, _ in presets.ativos(presets.pasta(config.ARQUIVO))}
+    nomes = {youtube_api.nome_env(c) for c in contas}
+    token = os.getenv(youtube_api.nome_env(conta), "").strip()
+    return youtube_api.nome_env(conta) in nomes or bool(token) and token in {os.getenv(n, "").strip() for n in nomes}
+
+
 def postar_teste(video: Path, conta: str, redes: list[str], quando: datetime | None = None) -> dict:
     """Post de teste antes de ligar as contas de verdade: manda o corte só pro canal `conta` do Buffer. Recusa o canal
     padrão e os dos presets ativos, e não entra no registro (o corte continua livre pra ir pra conta de verdade)."""
@@ -161,7 +172,11 @@ def postar_teste(video: Path, conta: str, redes: list[str], quando: datetime | N
     with trava_postagem():
         for nome in redes:
             try:
-                if buffer.canal_id(nome, conta) in _canais_de_verdade(nome):
+                if nome == "youtube" and youtube.via() == "direto":
+                    if _conta_de_verdade_youtube(conta):
+                        raise RuntimeError(f"{conta} é uma conta de verdade (youtube): o teste vai pra uma conta "
+                                           "separada")
+                elif buffer.canal_id(nome, conta) in _canais_de_verdade(nome):
                     raise RuntimeError(f"{conta} é um canal de verdade ({nome}): o teste vai pra uma conta separada")
                 res[nome] = f"ok ({REDES[nome].postar(corte, quando)})"
             except Exception as e:
@@ -177,6 +192,10 @@ def status(ultimos: int = 15) -> list[dict]:
         item = {"video": video, "redes": {}}
         for nome, r in redes.items():
             try:
+                if r["id"].startswith(youtube_direto.PREFIXO):        # postado direto no YouTube, sem o Buffer
+                    p = youtube_api.ver_video(r["id"][len(youtube_direto.PREFIXO):], r.get("conta", ""))
+                    item["redes"][nome] = {"status": p["status"], "quando": r["quando"], "link": p["externalLink"]}
+                    continue
                 try:
                     p = buffer.ver_post(r["id"])
                 except buffer.ErroBuffer as e:

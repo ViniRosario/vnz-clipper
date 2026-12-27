@@ -21,6 +21,11 @@ validade_dias: 5          # corte com mais de N dias não vai sozinho: o assunto
 postagem_automatica: off
 carencia_min: 30          # e só depois de prontos há N minutos, pra dar tempo de assistir
 
+# Por onde vai o YouTube: buffer (padrão) ou direto (YouTube Data API, sem o limite de Shorts por dia do Buffer).
+# direto precisa do login do Google: passo a passo no postador\README.md, parte "YouTube direto".
+# Quantos por dia continua sendo o posts_por_dia (e os horarios_postagem) aí em cima, ou a cadência do preset.
+youtube_via: buffer
+
 # Operação contínua (scripts\agendar-auto.ps1 agenda uma volta a cada volta_min minutos). Em cada volta: links e
 # pastas novos, escolher, montar e postar o que falta; YouTube e Twitch só a cada buscar_cada_h horas (listar um canal
 # inteiro é demorado e o YouTube limita quem pergunta demais); a limpeza uma vez por dia.

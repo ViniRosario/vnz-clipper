@@ -42,16 +42,67 @@ Na mão, `auto` agenda a fila inteira uma vez. As regras ficam no `config.yaml` 
 Fila: cortes mais novos primeiro. Uma rede falhando não trava as outras, e só a que falhou é tentada de novo; no app,
 erro do Buffer pausa o automático por 1 h. App, terminal e rodada agendada nunca postam ao mesmo tempo (um espera o outro). O texto vai com no máximo 5 hashtags (limite do Instagram).
 
+## YouTube direto (sem o Buffer)
+O Buffer limita quantos Shorts cada canal posta por dia (no fim de 2026: 1 por dia no plano grátis, 3 no pago). Com
+`youtube_via: direto` no `config.yaml`, o YouTube vai direto pela **YouTube Data API v3** e o Buffer continua
+cuidando do TikTok e do Instagram. O padrão é `buffer`: sem mexer, nada muda.
+
+**Uma vez, no Google Cloud** (console.cloud.google.com, logado na conta do Google que é dona do canal):
+1. Crie um projeto (ex.: `vnz-postador`).
+2. APIs e serviços → Biblioteca → **YouTube Data API v3** → Ativar.
+3. APIs e serviços → **Tela de consentimento OAuth** (Google Auth Platform): tipo **Externo**, nome do app, seu e-mail.
+   Em Público-alvo, clique em **Publicar app** (status "Em produção"). Em "Teste" o Google derruba o login a cada
+   7 dias e você teria que logar de novo toda semana. Não precisa mandar o app pra verificação: só você usa.
+4. APIs e serviços → Credenciais → Criar credenciais → **ID do cliente OAuth** → tipo **App para computador**.
+   Copie o ID e a chave secreta pro `.env` da raiz: `YOUTUBE_CLIENT_ID` e `YOUTUBE_CLIENT_SECRET`.
+
+**Login (uma vez por canal):**
+```
+.venv\Scripts\python -m vnz_postador youtube-login
+```
+Abre o navegador: entre na conta dona do canal e autorize. Como o app não é verificado, o Google mostra "O Google não
+verificou este app": clique em **Avançado → Acessar vnz-postador (não seguro)**. É o seu próprio app. O comando grava
+`YOUTUBE_REFRESH_TOKEN` no `.env` e mostra o nome do canal. Depois, no `config.yaml`: `youtube_via: direto`.
+
+Preset que posta num canal do YouTube diferente (`publicacao.contas.youtube: memesdodia`): faça o login desse canal
+com `youtube-login --conta memesdodia`, que grava `YOUTUBE_REFRESH_TOKEN_MEMESDODIA`. Conta sem login dá erro no
+post, com o comando que falta.
+
+**Como posta:** com horário, o vídeo sobe na hora como privado e com `publishAt`: o YouTube publica sozinho no
+horário, mesmo com o PC desligado. Sem horário (`postar` sem `--quando`), sai público na hora. Título, descrição
+(legenda + crédito + hashtags) e categoria (Jogos) são os mesmos de pelo Buffer. A capa escolhida pela skill não vai:
+o YouTube escolhe o quadro dos Shorts. O `status` pergunta direto pro YouTube (id `yt:...` no `postados.json`).
+
+**Quantos por dia:** quem manda continua sendo o planejador. `posts_por_dia` (no `config.yaml` ou no app, em Configurar
+› Postagem; até 10) vale por conta + rede, e cada post precisa de um horário em `horarios_postagem` com `intervalo_h`
+de distância. Um preset pode trocar isso só pra ele na `cadencia` (`posts_por_dia`, `horarios`). Não existe um limite só do
+YouTube: o mesmo número vale pras três redes. Como cada corte vai pras três no mesmo horário-base, na prática é
+"quantos cortes por dia": pra postar 5 Shorts por dia, ponha `posts_por_dia: 5` e pelo menos 5 horários.
+
+**Limites do Google (dez/2026):** cada envio gasta 1 unidade de uma cota só de uploads, de 100 vídeos por dia por
+projeto (todos os canais do projeto somados). O `status` gasta 1 unidade por vídeo da cota normal (10.000 por dia).
+Sobra muito. Se um dia acabar, o erro diz "acabou a cota de hoje" e a rede tenta de novo depois, como qualquer falha.
+Vídeo de projeto não verificado já **não** fica travado como privado (o Google tirou essa regra em nov/2026); se mesmo
+assim um vídeo aparecer como "bloqueado/privado" no YouTube Studio, peça a auditoria no formulário
+"YouTube API Services - Audit and Quota Extension Form" (support.google.com/youtube/contact/yt_api_form).
+
+Pra testar sem mexer no canal de verdade: faça login num canal de teste (`youtube-login --conta teste`) e use
+`python -m vnz_postador teste VIDEO.mp4 --conta teste`. O teste recusa a conta padrão e as dos presets.
+
 ## Código
 ```
 vnz_postador/
-  __main__.py      # comandos: canais, auto, agendar, postar, status
+  __main__.py      # comandos: canais, auto, agendar, postar, teste, status, youtube-login
   auto.py          # fila e horários com as regras anti-spam (config.yaml)
   buffer.py        # API do Buffer: upload do vídeo (1 vez) + createPost agendado
+  youtube_api.py   # YouTube Data API: login OAuth, upload resumable, situação do vídeo
   corte.py         # lê o .txt da skill (título do Shorts, legenda, pergunta, hashtags, crédito)
   redes/
     tiktok_buffer.py     # BUFFER_TIKTOK_MODO=notificacao: o Buffer manda pro celular pra pôr som em alta
     instagram_buffer.py  # Reel + compartilha no feed; a pergunta vai como 1º comentário
+    youtube.py           # escolhe youtube_buffer ou youtube_direto pelo youtube_via do config.yaml
     youtube_buffer.py    # Short, categoria Jogos
+    youtube_direto.py    # o mesmo Short, direto pela API do YouTube (privado + publishAt pra agendar)
 ```
-Cada rede expõe a mesma função: `postar(corte: Corte, agendar_para: datetime | None) -> str` (id do post no Buffer).
+Cada rede expõe a mesma função: `postar(corte: Corte, agendar_para: datetime | None) -> str` (id do post no Buffer,
+ou `yt:` + id do vídeo no YouTube direto).

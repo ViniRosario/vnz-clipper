@@ -27,14 +27,45 @@ def achar_claude() -> str | None:
     return None
 
 
+def _num(texto) -> int:
+    try:
+        return int(float(str(texto or "").replace(",", ".")))
+    except ValueError:
+        return 0
+
+
+def _views(l: dict) -> int:
+    return sum(_num(l.get(c)) for c in ("views_tiktok", "views_shorts", "views_reels"))
+
+
+def _desempenho(l: dict) -> str:
+    """Os números que o app puxa sozinho das redes (metricas.py) ou que você anotou."""
+    partes = [f"{nome} {l.get(c)}" for nome, c in (("TikTok", "views_tiktok"), ("Shorts", "views_shorts"),
+                                                    ("Reels", "views_reels")) if (l.get(c) or "").strip()]
+    if (l.get("retencao_%") or "").strip():
+        partes.append(f"retenção {l['retencao_%']}%")
+    return f"views: {', '.join(partes)}" if partes else "views: ainda sem números"
+
+
 def _historico_recente(pasta_cortes: Path, n: int = 30) -> str:
     arq = pasta_cortes / "historico.csv"
     if not arq.exists():
         return "(nenhum vídeo ainda)"
     with open(arq, encoding="utf-8-sig") as f:
-        linhas = list(csv.DictReader(f, delimiter=";"))[-n:]
-    return "\n".join(f"- {l.get('data')}: {l.get('titulo')} (views TikTok: {l.get('views_tiktok') or '?'})"
-                     for l in linhas) or "(nenhum vídeo ainda)"
+        todas = list(csv.DictReader(f, delimiter=";"))
+    linhas = todas[-n:]
+    texto = "\n".join(f"- {l.get('data')}: {l.get('titulo')} ({l.get('tipo') or 'tipo ?'}, {l.get('duracao_s') or '?'} s; "
+                      f"{_desempenho(l)})" for l in linhas) or "(nenhum vídeo ainda)"
+    com_numeros = sorted((l for l in todas[-60:] if _views(l)), key=_views, reverse=True)
+    if len(com_numeros) >= 6:
+        linha = lambda l: (f"- {l.get('titulo')} ({l.get('tipo') or 'tipo ?'}, {l.get('duracao_s') or '?'} s, "
+                           f"{_views(l)} views no total, retenção {l.get('retencao_%') or '?'}%)")
+        texto += ("\n\n# O QUE O PÚBLICO MAIS ASSISTIU (números reais das redes)\nUse como pista do que funciona "
+                  "(tipo de momento, duração, jeito do título e do gancho) e dê nota maior a momentos parecidos com "
+                  "os de cima. Não repita os temas.\nMais assistidos:\n"
+                  + "\n".join(linha(l) for l in com_numeros[:5])
+                  + "\nMenos assistidos:\n" + "\n".join(linha(l) for l in com_numeros[-3:]))
+    return texto
 
 
 TIPOS_GERAIS = ["história", "surto", "resposta ao chat", "opinião", "convidado", "valor/compra", "reação",

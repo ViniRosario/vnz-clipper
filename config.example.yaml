@@ -26,6 +26,12 @@ carencia_min: 30          # e só depois de prontos há N minutos, pra dar tempo
 # Quantos por dia continua sendo o posts_por_dia (e os horarios_postagem) aí em cima, ou a cadência do preset.
 youtube_via: buffer
 
+# Ritmo automático: uma vez por dia o app puxa as views e o tempo assistido de cada post (pelo Buffer; YouTube direto
+# pela API do Google) e preenche o historico.csv. Uma vez por semana no máximo, cada rede sobe ou desce 1 post por dia
+# conforme as views e a retenção da semana, sem passar de TikTok 4, Instagram 3 e YouTube 3 por dia
+# (postador/vnz_postador/metricas.py). off = sempre o posts_por_dia (os números continuam sendo puxados).
+ritmo_automatico: on
+
 # Operação contínua (scripts\agendar-auto.ps1 agenda uma volta a cada volta_min minutos). Em cada volta: links e
 # pastas novos, escolher, montar e postar o que falta; YouTube e Twitch só a cada buscar_cada_h horas (listar um canal
 # inteiro é demorado e o YouTube limita quem pergunta demais); a limpeza uma vez por dia.

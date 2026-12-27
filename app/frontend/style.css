@@ -41,8 +41,9 @@ nav button.ativa { background: var(--vinho); color: #fff; }
 .chip.ok { color: var(--verde); }
 .chip.ruim { color: #ff7b7b; background: #3a1414; }
 
-#corpo { display: grid; grid-template-columns: 1fr 320px; min-height: calc(100vh - 57px); }
-main { padding: 20px; min-width: 0; }
+#corpo { display: grid; grid-template-columns: 1fr; min-height: calc(100vh - 57px); }
+#corpo:has(#painel-tarefas:not([hidden])) { grid-template-columns: 1fr 300px; }
+main { padding: 20px; min-width: 0; max-width: 1400px; width: 100%; margin: 0 auto; }
 aside { border-left: 1px solid var(--borda); padding: 20px 16px; background: #151518; }
 
 .bloco { background: var(--painel); border: 1px solid var(--borda); border-radius: var(--raio); padding: 16px; margin-bottom: 16px; }
@@ -92,7 +93,9 @@ button.mini { padding: 4px 9px; font-size: 12px; }
 .corte { display: grid; grid-template-columns: 220px 1fr; gap: 14px; background: var(--painel); border: 1px solid var(--borda); border-radius: var(--raio); padding: 14px; }
 .corte video { width: 220px; aspect-ratio: 9/16; background: #000; border-radius: 8px; }
 .corte .campos { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.corte label { font-size: 12px; color: var(--fraco); }
+.corte label { font-size: 12px; color: var(--fraco); display: flex; flex-direction: column; gap: 3px; }
+.corte label input, .corte label textarea { color: var(--texto); font-size: 14px; }
+.corte .salvo { min-height: 1em; }
 .corte .nome { font-weight: 600; word-break: break-word; }
 .redes { display: flex; gap: 6px; flex-wrap: wrap; }
 .acoes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; padding-top: 6px; }
@@ -145,8 +148,6 @@ h3.sub { margin: 16px 0 8px; }
 .chave { display: inline-flex; background: var(--painel2); border: 1px solid var(--borda); border-radius: 8px; padding: 3px; gap: 3px; }
 .chave button { background: none; border: 0; padding: 6px 14px; border-radius: 6px; color: var(--fraco); }
 .chave button.ativa { background: var(--vinho); color: #fff; font-weight: 600; }
-#aba-automatico .bloco h2 { margin: 0; }
-#aba-automatico .grade-cortes { margin-bottom: 16px; }
 .filas { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .fila-item small { color: var(--fraco); flex-basis: 100%; }
 .corte .porque { color: var(--fraco); font-size: 12px; margin: 0; }
@@ -192,3 +193,63 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
   aside { border-left: 0; border-top: 1px solid var(--borda); }
   .grade-cortes, .filas { grid-template-columns: 1fr; }
 }
+
+/* ---- telas novas (Início, Cortes, Configurar) */
+.status .grande { font-size: 20px; font-weight: 700; }
+.status .dica { margin-top: 2px; }
+.status #status-presets:not(:empty) { margin-top: 12px; }
+.avisos { margin: 12px 0 0; padding: 10px 14px 10px 30px; background: #3a2a00; border: 1px solid #6a5000; border-radius: 8px; color: #ffe38a; }
+.avisos li + li { margin-top: 4px; }
+.titulo-secao { margin: 22px 0 10px; }
+.titulo-secao h2 { margin: 0; }
+#lista-pendentes, #escolhas { margin-bottom: 16px; }
+.tudo-em-dia { padding: 18px; background: var(--painel); border: 1px dashed var(--borda); border-radius: var(--raio); text-align: center; }
+.escolha { border-color: var(--azul); }
+.detalhes summary { cursor: pointer; color: var(--fraco); font-weight: 600; }
+.detalhes[open] summary { margin-bottom: 14px; }
+.detalhes .filas { margin-top: 18px; }
+.barra-topo { margin-bottom: 16px; }
+.barra-filtros { margin-bottom: 14px; }
+.sem-margem { margin: 0; }
+.busca { margin-top: 14px; }
+.busca summary { cursor: pointer; color: var(--fraco); }
+.busca form { margin-top: 10px; }
+.agendar-em { display: inline-flex; align-items: center; gap: 6px; }
+.agendar-em[open] { display: flex; gap: 6px; }
+.agendar-em summary { list-style: none; cursor: pointer; font-size: 12px; padding: 4px 9px; border: 1px solid var(--borda); border-radius: 8px; background: var(--painel2); }
+.agendar-em summary::-webkit-details-marker { display: none; }
+.agendar-em input { padding: 4px 6px; margin-left: 6px; }
+.interruptor.amarelo { color: var(--amarelo); }
+.interruptor.amarelo input { accent-color: var(--amarelo); }
+.grade-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin: 12px 0; }
+.grade-form label, fieldset > label:not(.interruptor) { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--fraco); }
+.grade-form label input, .grade-form label select, fieldset label input, fieldset label select, fieldset label textarea { color: var(--texto); font-size: 14px; }
+.grade-form .interruptor { flex-direction: row; font-size: 14px; color: var(--texto); align-self: end; }
+fieldset { border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px 14px; margin: 0 0 12px; display: flex; flex-direction: column; gap: 10px; }
+legend { padding: 0 6px; font-weight: 700; }
+fieldset .grade-form { margin: 0; }
+fieldset .interruptor { font-weight: 500; }
+.dlg-preset { max-height: 92vh; }
+#lista-falhas:not(.tudo) .falha.extra { display: none; }
+#lista-falhas.tudo .ver-todas { display: none; }
+.salvar-linha { margin-bottom: 16px; }
+.novo-corte { border-color: #5a1a1a; }
+.novo-corte h3.sub { margin-top: 18px; }
+.simples .so-auto { display: none !important; }
+#reabrir { background: #5a0000; color: #fff; padding: 10px 20px; border-bottom: 1px solid var(--vermelho); }
+.grande-chave { margin-bottom: 14px; }
+.grande-chave button { padding: 8px 18px; font-size: 14px; }
+#aviso { display: flex; align-items: center; gap: 10px; }
+#aviso[hidden] { display: none; }
+#aviso.erro button { flex: none; }
+.tarefa .consertar-t { margin-top: 8px; }
+
+/* Desempenho: posts por dia de cada rede e o motivo */
+.ritmo { margin-bottom: 14px; }
+.ritmo .linha { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ritmo-redes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+.ritmo-rede { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; padding: 10px;
+  border: 1px solid var(--borda, #333); border-radius: 8px; }
+.ritmo-rede .num { font-size: 26px; font-weight: 700; line-height: 1; }
+.ritmo-rede small { display: block; opacity: .6; font-size: 11px; }
+.ritmo-rede p { grid-column: 1 / -1; margin: 0; }

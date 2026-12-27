@@ -51,7 +51,7 @@ estilo:
   layout: tweet
   template: ""            # imagem de fundo do layout template (caminho relativo a esta pasta ou completo)
   logo: ""                # logo redondo do cabeçalho do tweet (imagem). Vazio = sem logo
-  versao_ig: on           # no layout tweet, também faz a versão classico pro Instagram (_ig.mp4)
+  versao_ig: off          # on = no layout tweet, faz também uma versão classico só pro Instagram (_ig.mp4)
   legenda: on             # legenda palavra por palavra
   titulo_na_tela: on      # título-gancho em cima do vídeo
   cortar_silencio: on     # tira as pausas (corte seco). O tratamento curto nunca corta, pra manter o timing

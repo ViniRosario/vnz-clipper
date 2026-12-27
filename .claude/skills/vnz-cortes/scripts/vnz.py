@@ -79,7 +79,7 @@ def cfg():
     padrao = {"pasta_saida": PASTA_PADRAO, "modelo_whisper": "small", "voz": "pt-BR-AntonioNeural",
               "velocidade_voz": "+12%", "marca": "", "estilo": "tweet", "nome_canal": "",
               "idioma": "pt", "canais": CANAIS_PADRAO, "hashtags_padrao": "",
-              "versao_ig": True, "desfocar_overlay": True, "template": "", "logo": "", "legenda": True,
+              "versao_ig": False, "desfocar_overlay": True, "template": "", "logo": "", "legenda": True,
               "titulo_na_tela": True, "cortar_silencio": True, "normalizar_audio": True, "marca_dagua": "",
               "capa": "auto",
               "comentarios_tela": False, "congela": False,   # o Vini pediu pra tirar os dois em 22/12/2026
@@ -1815,7 +1815,7 @@ def fazer(a):
     saida_dia = pasta_do_dia()
     c = cfg()
     estilo = getattr(a, "estilo", None) or c.get("estilo", "tweet")
-    versao_ig = estilo == "tweet" and c.get("versao_ig", True)
+    versao_ig = estilo == "tweet" and c.get("versao_ig", False)   # o Vini quer o mesmo vídeo em todas as redes
     if estilo == "template":
         fundo = Path(c.get("template") or "").expanduser()
         if fundo.is_file():

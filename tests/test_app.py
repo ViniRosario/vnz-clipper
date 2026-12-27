@@ -145,6 +145,97 @@ class TestApp(unittest.TestCase):
         self.assertEqual(preset.read_text(encoding="utf-8"), "publicacao:\n  auto_publish: on   # revisão\n")
         self.assertNotIn("aprovacao", self.config.read_text(encoding="utf-8"))
 
+    def test_link_mandado_na_mao_nao_usa_o_preset_nem_o_tratamento_curto(self):
+        (self.config.parent / "presets").mkdir()
+        (self.config.parent / "presets" / "memes.yaml").write_text(
+            "nome: memes\ntratamento: curto\nfontes:\n  canais: [https://www.youtube.com/@a]\n", encoding="utf-8")
+        chamadas = []
+
+        def rodar_skill(t, *args):
+            chamadas.append(args)
+            raise RuntimeError("parou aqui")
+
+        def enfileirar(t, f, fila="edicao"):
+            try:
+                f(t)
+            except RuntimeError:
+                pass
+            return t
+
+        with mock.patch.object(main, "rodar_skill", rodar_skill), mock.patch.object(main, "enfileirar", enfileirar):
+            main.novo(main.PedidoNovo(link="https://www.youtube.com/watch?v=compilacao", quantos=3))
+        self.assertEqual(chamadas, [("preparar", "https://www.youtube.com/watch?v=compilacao")])
+
+    def rodar_novo(self, pedido, erro=None):
+        """Roda o /api/novo na hora, com a skill de mentira. Devolve (chamadas da skill, tarefa)."""
+        chamadas = []
+
+        def rodar_skill(t, *args):
+            chamadas.append(args)
+            raise erro or RuntimeError("parou aqui")
+
+        def enfileirar(t, f, fila="edicao"):
+            try:
+                f(t)
+            except RuntimeError as e:
+                t.erro = str(e)
+            return t
+
+        casa = Path(self.config.parent) / "casa"
+        with mock.patch.object(main, "rodar_skill", rodar_skill), mock.patch.object(main, "enfileirar", enfileirar), \
+                mock.patch.object(main.presets, "CASA", casa):
+            main.novo(pedido)
+        return chamadas, casa
+
+    def test_meme_vai_pelo_curto_com_limite_de_tres_minutos(self):
+        chamadas, casa = self.rodar_novo(main.PedidoNovo(link="https://www.tiktok.com/@a/video/1", tipo="meme"))
+        self.assertEqual(chamadas[0][:2], ("curto", "https://www.tiktok.com/@a/video/1"))
+        self.assertEqual(json.loads(Path(chamadas[0][3]).read_text(encoding="utf-8")),
+                         {"duracao_min": 1, "duracao_max": 180, "altura_min": 0})
+
+    def test_meme_que_nao_serve_explica_o_motivo(self):
+        erro = main.ErroSkill("x", "Vídeo curto: X\nNÃO SERVE: tem 1093s; o preset aceita de 1 a 180s\n", 3)
+        tarefas = []
+
+        def guardar(t, f, fila="edicao"):
+            tarefas.append(t)
+            try:
+                f(t)
+            except RuntimeError as e:
+                t.erro = str(e)
+            return t
+
+        with mock.patch.object(main, "rodar_skill", mock.Mock(side_effect=erro)), \
+                mock.patch.object(main, "enfileirar", guardar), \
+                mock.patch.object(main.presets, "CASA", Path(self.config.parent) / "casa"):
+            main.novo(main.PedidoNovo(link="https://y/watch?v=longo", tipo="meme"))
+        self.assertIn("tem 1093s", tarefas[0].erro)
+        self.assertIn("Cortar live", tarefas[0].erro)
+
+    def test_consertar_grava_o_erro_com_o_log_e_abre_o_claude(self):
+        t = main.Tarefa("novo", "https://y/watch?v=x")
+        t.etapa = "baixando o meme"
+        t.escrever("linha do log da skill")
+        main.TAREFAS[t.id] = t
+        self.addCleanup(main.TAREFAS.pop, t.id, None)
+        abertos = []
+        pasta = Path(self.config.parent) / "consertar"
+        with mock.patch.object(main.escolha_ia, "achar_claude", lambda: "claude.exe"), \
+                mock.patch.object(main, "CONSERTAR", pasta), \
+                mock.patch.object(main, "_abrir_terminal", lambda c, pedido: abertos.append((c, pedido))):
+            r = main.consertar(main.PedidoConsertar(erro="NÃO SERVE: tem 1093s", tarefa=t.id))
+        texto = Path(r["arquivo"]).read_text(encoding="utf-8")
+        for pedaco in ("NÃO SERVE: tem 1093s", "linha do log da skill", "baixando o meme"):
+            self.assertIn(pedaco, texto)
+        self.assertEqual(abertos[0][0], "claude.exe")
+        self.assertIn(r["arquivo"], abertos[0][1])
+
+    def test_consertar_sem_claude_instalado_avisa(self):
+        with mock.patch.object(main.escolha_ia, "achar_claude", lambda: None), \
+                mock.patch.object(main, "_abrir_terminal", lambda *a: self.fail("não devia abrir")):
+            with self.assertRaises(main.HTTPException):
+                main.consertar(main.PedidoConsertar(erro="x"))
+
     def test_sem_config_o_app_mostra_o_modo_automatico(self):
         self.config.unlink()
         self.assertEqual(main.ver_automatico()["modo"], "automatico")

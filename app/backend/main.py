@@ -30,8 +30,9 @@ RAIZ = Path(__file__).resolve().parents[2]
 load_dotenv(RAIZ / ".env")
 sys.path[:0] = [str(RAIZ), str(RAIZ / "postador")]
 
-from vnz_postador import acoes, auto, buffer  # noqa: E402
+from vnz_postador import acoes, auto, buffer, metricas  # noqa: E402
 from vnz_postador.corte import Corte  # noqa: E402
+from clipper.trava import JaRodando  # noqa: E402
 
 import escolha_ia  # noqa: E402
 from clipper import alertas, auto as modo_auto, config, painel, presets  # noqa: E402
@@ -76,10 +77,13 @@ def arquivo_corte(dia: str, arquivo: str) -> Path:
 
 
 # =============================================================== estado geral
+VERSAO = 6      # sobe junto com o VERSAO do app.js quando a tela passa a depender de rota nova: diferente = reabrir
+
+
 @app.get("/api/estado")
 def estado():
     cfg, _ = _config()
-    return {"pasta": str(pasta()), "hoje": date.today().isoformat(), "skill": VNZ_CMD.exists(),
+    return {"versao": VERSAO, "pasta": str(pasta()), "hoje": date.today().isoformat(), "skill": VNZ_CMD.exists(),
             "claude": escolha_ia.achar_claude() is not None,
             "buffer": bool(os.getenv("BUFFER_ACCESS_TOKEN", "").strip()),
             "horarios": cfg["horarios_postagem"], "auto": cfg["postagem_automatica"], "modo": cfg["modo"],
@@ -109,19 +113,46 @@ async def buscar(termo: str = ""):
 
 class PedidoNovo(BaseModel):
     link: str
-    quantos: int = 3
+    quantos: int | None = None                  # None = automático: todos os momentos bons que o Claude achar
+    tipo: Literal["live", "meme"] = "live"     # live: acha os melhores momentos. meme: o vídeo vai inteiro
+
+
+MEME = {"duracao_min": 1, "duracao_max": 180, "altura_min": 0}     # meme que você manda: até 3 min (limite do Shorts)
+NAO_SERVE = 3                                                     # código de saída do `curto` da skill
+
+
+def _preset_meme() -> Path:
+    """preset.json só com os limites do meme: o resto (nome do canal, @, hashtags) continua do config.json da skill."""
+    arq = presets.CASA / "presets" / "meme-manual.json"
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    arq.write_text(json.dumps(MEME), encoding="utf-8")
+    return arq
 
 
 @app.post("/api/novo")
 def novo(p: PedidoNovo):
     if not re.match(r"https?://", p.link.strip()):
         raise HTTPException(400, "Cole o link completo do vídeo (https://...)")
-    quantos = max(1, min(6, p.quantos))
+    meme = p.tipo == "meme"
+    QUANTOS_AUTO = 6        # pede até 8 (6 + 2 de folga); o Claude só devolve os de nota 85+
+    quantos = 1 if meme else max(1, min(8, p.quantos)) if p.quantos else QUANTOS_AUTO
 
     def trabalho(t: Tarefa):
-        t.etapa = "baixando e transcrevendo"
-        curto = _config()[0].get("tratamento") == "curto"     # meme/clipe: vai inteiro, mantendo o timing
-        saida = rodar_skill(t, "curto" if curto else "preparar", p.link.strip(), *_preset_da_skill())
+        if meme:      # baixa o vídeo inteiro e confere; o Claude só escreve título e post
+            t.etapa = "baixando o meme"
+            try:
+                saida = rodar_skill(t, "curto", p.link.strip(), "--preset", str(_preset_meme()))
+            except ErroSkill as e:
+                motivo = re.search(r"NÃO SERVE: (.+)", e.saida or "")
+                if e.codigo == NAO_SERVE and motivo:
+                    raise RuntimeError(f"Esse vídeo não dá pra repostar como meme: {motivo.group(1).strip()}. "
+                                       "Se for uma live ou um vídeo longo, use Cortar live.") from None
+                raise
+        else:
+            t.etapa = "baixando e transcrevendo"
+            # link que você mandou não passa por preset: qualquer tamanho, o Claude acha os melhores momentos.
+            # (Preset é do modo automático.) Vale o config.json da skill.
+            saida = rodar_skill(t, "preparar", p.link.strip())
         m = re.search(r"trabalho[\\/]([^\\/\r\n]+)[\\/]candidatos\.txt", saida)
         if not m:
             raise RuntimeError("Não achei a pasta de trabalho na saída do preparar.")
@@ -129,14 +160,19 @@ def novo(p: PedidoNovo):
         t.resultado["nome"] = nome
         info = json.loads((TRABALHO / nome / "info.json").read_text(encoding="utf-8"))
         t.titulo = info.get("titulo") or info.get("title") or t.titulo
-        t.etapa = "o Claude está escolhendo os momentos"
+        t.etapa = "o Claude está escrevendo o título" if meme else "o Claude está escolhendo os momentos"
         t.progresso = None
-        momentos = escolha_ia.escolher_momentos(TRABALHO / nome, quantos, pasta(), log=t.escrever)
-        t.resultado.update({"momentos": momentos, "quantos": quantos, "url": info.get("url")})
+        momentos = escolha_ia.escolher_momentos(TRABALHO / nome, quantos, pasta(), log=t.escrever,
+                                                nota_minima=0 if meme else None)
+        if not momentos:
+            raise RuntimeError("O Claude não devolveu nenhum " + ("título pro meme." if meme else "momento bom."))
+        # automático: vêm marcados todos os que passaram na nota (o Claude já tirou os fracos)
+        marcados = quantos if p.quantos or meme else len(momentos)
+        t.resultado.update({"momentos": momentos, "quantos": marcados, "url": info.get("url"), "meme": meme})
         t.etapa = "escolha os momentos"
         t.status = "aguardando"
 
-    return enfileirar(Tarefa("novo", p.link.strip()), trabalho).resumo()
+    return enfileirar(Tarefa("novo", ("meme: " if meme else "") + p.link.strip()), trabalho).resumo()
 
 
 class PedidoFazer(BaseModel):
@@ -155,7 +191,7 @@ def fazer(tid: int, p: PedidoFazer):
         raise HTTPException(409, "Esses momentos já foram mandados pra montagem. Acompanhe na lista de tarefas.")
     nome = orig.resultado["nome"]
     orig.status, orig.etapa = "ok", f"{len(p.momentos)} corte(s) mandados pra montagem"
-    estilo = "classico" if p.estilo == "classico" else "tweet"
+    estilo = p.estilo if p.estilo in ("tweet", "classico", "desfocado", "tela_cheia") else "tweet"
     return enfileirar(Tarefa("fazer", f"{len(p.momentos)} corte(s): {orig.titulo}"),
                       _montar(nome, orig.titulo, p.momentos, estilo)).resumo()
 
@@ -410,9 +446,28 @@ def _enfileirar_auto(motivo: str, so_do_auto: bool = False) -> Tarefa | None:
     return enfileirar(Tarefa("postar", motivo), lambda t: _rodar_auto(t, so_do_auto), fila="postagem")
 
 
+METRICAS = {"erro": ""}
+
+
+def _medir(t: Tarefa | None = None, forcar: bool = False):
+    """Puxa as views dos posts e ajusta o ritmo (metricas.py). Sozinho, uma vez por dia; pelo botão, na hora."""
+    cfg, _ = _config()
+    try:
+        metricas.rodar(cfg, log=t.escrever if t else (lambda *_: None), forcar=forcar)
+        METRICAS["erro"] = ""
+    except JaRodando:
+        pass
+    except Exception as e:      # Buffer fora do ar, chave sem permissão de métricas...: mostra no Desempenho
+        METRICAS["erro"] = f"{e.__class__.__name__}: {e}"
+        if t:
+            raise
+
+
 def _piloto():
     time.sleep(60)
     while True:
+        if "unittest" not in sys.modules:       # teste nunca fala com o Buffer
+            _medir()
         try:
             sozinho = _quem_vai_sozinho()
             if sozinho and time.time() >= AUTO["pausado_ate"] and auto.planejar(**sozinho)[0]:
@@ -500,6 +555,25 @@ def resolver_alertas():
     return {"ok": True}
 
 
+def _avisos(cfg: dict, erro: str, agenda: dict) -> list[str]:
+    """O que impede o automático de funcionar, em frases curtas pro topo da tela Início."""
+    out = []
+    if erro:
+        out.append(f"O config.yaml tem um erro ({erro}). Enquanto isso o app fica em manual e com aprovação.")
+    if cfg["modo"] != "automatico":
+        return out
+    ps = painel.listar_presets()
+    if not any(p.get("ativo") for p in ps):
+        out.append("Nenhum preset ligado: o automático não tem de onde tirar vídeos. Ligue um em Configurar."
+                   if ps else "Nenhum preset criado: o automático não tem de onde tirar vídeos. Crie um em Configurar.")
+    if not os.getenv("BUFFER_ACCESS_TOKEN", "").strip():
+        out.append("Falta a chave do Buffer (BUFFER_ACCESS_TOKEN no .env): os cortes ficam prontos, mas não são postados.")
+    if not agenda.get("agendado_as") and not agenda.get("agendado_cada"):
+        out.append("O Windows ainda não roda o automático sozinho: rode scripts\\agendar-auto.ps1 uma vez (veja o "
+                   "README) ou use Rodar agora.")
+    return out
+
+
 @app.get("/api/automatico")
 def ver_automatico():
     cfg, erro = _config()
@@ -514,12 +588,19 @@ def ver_automatico():
         return {"titulo": c["titulo"], "nota": c["nota"], "origem": c["origem"], "video": c["video"]["titulo"],
                 "url": c["video"]["url"], "inicio": c["inicio"], "postado": reg.get(c["arquivo"], {})}
 
+    pendentes = _pendentes(reg)
+    if not pendentes:       # o aviso "N cortes esperando" fica velho quando você já resolveu todos
+        for a in alertas.abertos():
+            if a["chave"].startswith("aprovar:"):
+                alertas.resolver(a["chave"])
+    agenda = _agendamento()
     return {"modo": cfg["modo"], "preset": cfg["preset"], "presets": cfg.get("presets") or [],
             "modo_aprovacao": cfg["modo_aprovacao"],
             "cortes_por_dia": cfg["cortes_por_dia"],
-            "erro": erro, "rodando": _rodada_em_andamento(), **_agendamento(),
+            "erro": erro, "rodando": _rodada_em_andamento(), **agenda,
+            "avisos": _avisos(cfg, erro, agenda),
             "alertas": alertas.abertos()[:20],
-            "pendentes": [_corte(mp4, reg) for mp4 in _pendentes(reg)],
+            "pendentes": [_corte(mp4, reg) for mp4 in pendentes],
             "hoje": [{**item(c), "situacao": _situacao(c, reg)} for c in hoje],
             "reserva": [item(c) for c in reserva]}
 
@@ -593,8 +674,30 @@ class TextoPreset(BaseModel):
 
 
 class ChavesPreset(BaseModel):
+    """O que o formulário de preset do app troca. O resto (contas, cadência, ajustes finos) é no editor de texto."""
+    model_config = {"extra": "forbid"}
     ativo: bool | None = None
     auto_publish: bool | None = None
+    nome: str | None = None
+    tratamento: Literal["longo", "curto"] | None = None
+    canais: list[str] | None = None
+    links: list[str] | None = None
+    pastas: list[str] | None = None
+    tema: str | None = None
+    cortes_por_dia: int | None = None
+    nota_minima: int | None = None
+    nome_canal: str | None = None
+    marca: str | None = None
+    tom: str | None = None
+    regras: str | None = None
+    hashtags_base: str | None = None
+    credito: str | None = None
+    rodape: str | None = None
+    layout: str | None = None
+    legenda: bool | None = None
+    titulo_na_tela: bool | None = None
+    cortar_silencio: bool | None = None
+    versao_ig: bool | None = None
 
 
 def _gravar_preset(arq: Path, texto: str) -> None:
@@ -621,7 +724,12 @@ def ver_preset(arquivo: str):
     arq = painel.arquivo_preset(arquivo)
     if not arq.exists():
         raise HTTPException(404, "Esse preset não existe.")
-    return {"arquivo": arq.name, "texto": arq.read_text(encoding="utf-8")}
+    texto = arq.read_text(encoding="utf-8")
+    try:
+        campos = presets.conferir(texto, arq.name)     # o que está escrito (caminhos como você pôs), com o padrão
+    except config.ErroConfig:
+        campos = None                                  # quebrado: só dá pra arrumar no texto
+    return {"arquivo": arq.name, "texto": texto, "campos": campos}
 
 
 @app.put("/api/presets/{arquivo}")
@@ -637,11 +745,15 @@ def salvar_preset(arquivo: str, t: TextoPreset):
 
 @app.patch("/api/presets/{arquivo}")
 def mudar_preset(arquivo: str, c: ChavesPreset):
-    """Liga/desliga o preset ou a revisão (auto_publish) sem mexer no resto do arquivo nem nos comentários."""
+    """Troca os campos do formulário (ligado, revisão, fontes, texto, estilo...) sem mexer no resto do arquivo nem
+    nos comentários. Conferido antes de gravar: com erro, nada muda."""
     arq = painel.arquivo_preset(arquivo)
     if not arq.exists():
         raise HTTPException(404, "Esse preset não existe.")
     novas = c.model_dump(exclude_none=True)
+    for k in ("canais", "links", "pastas"):
+        if k in novas:
+            novas[k] = [x.strip() for x in novas[k] if x.strip()]
     if novas:
         texto = presets.trocar(arq.read_text(encoding="utf-8"), novas)
         presets.conferir(texto, arq.name)
@@ -705,6 +817,83 @@ def tentar_de_novo(p: PedidoTentar):
     if not ok:
         raise HTTPException(404, "Não achei essa falha (talvez já tenha dado certo).")
     return {"ok": True}
+
+
+@app.post("/api/falhas/descartar")
+def descartar_falha(p: PedidoTentar):
+    """Some com a falha do painel. Vídeo: sai da fila de vez. Corte: o trecho é descartado e a vaga do dia fica livre.
+    Envio: a postagem sozinha para de tentar essa rede (pelo botão do corte ainda dá pra postar)."""
+    if p.tipo == "envio":
+        if not p.rede:
+            raise HTTPException(400, "Falta a rede do envio.")
+        with acoes.trava_postagem():
+            ok = acoes.ignorar_falha(p.id, p.rede)
+    else:
+        banco = Banco()
+        try:
+            ok = banco.descartar_video(p.id) if p.tipo == "video" else p.id.isdigit() and banco.descartar_falha(int(p.id))
+        finally:
+            banco.fechar()
+    if not ok:
+        raise HTTPException(404, "Não achei essa falha (talvez já tenha dado certo).")
+    return {"ok": True}
+
+
+class PedidoConsertar(BaseModel):
+    titulo: str = ""
+    erro: str
+    tarefa: int | None = None          # tarefa do app: o log dela vai junto
+    detalhes: dict = {}                # falha do painel (tipo, id, url...) ou o que mais ajudar
+
+
+CONSERTAR = Path.home() / "vnz-cortes" / "logs" / "consertar"
+
+
+def _abrir_terminal(claude: str, pedido: str) -> None:
+    """Abre uma janela nova do terminal com o Claude Code na pasta do projeto (separado pra os testes trocarem)."""
+    subprocess.Popen([claude, pedido], cwd=RAIZ, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+
+
+@app.post("/api/consertar")
+def consertar(p: PedidoConsertar):
+    """O "Consertar com o Claude" de um erro: grava o erro (e o log da tarefa) num arquivo e abre o Claude Code numa
+    janela nova, na pasta do projeto, pedindo pra achar a causa e consertar."""
+    claude = escolha_ia.achar_claude()
+    if not claude:
+        raise HTTPException(400, "O Claude Code não está instalado neste PC (veja o README do app).")
+    t = TAREFAS.get(p.tarefa) if p.tarefa is not None else None
+    log = "\n".join(list(t.log)[-150:]) if t else ""
+    CONSERTAR.mkdir(parents=True, exist_ok=True)
+    arq = CONSERTAR / f"{datetime.now():%Y-%m-%d_%H%M%S}.md"
+    arq.write_text(
+        f"# Erro no app VNZ Clipper\n\nQuando: {datetime.now():%d/%m/%Y %H:%M}\n\n"
+        + (f"## O que estava fazendo\n{t.titulo if t else p.titulo}\n" + (f"Etapa: {t.etapa}\n" if t else "") + "\n")
+        + f"## Erro\n```\n{p.erro}\n```\n\n"
+        + (f"## Detalhes\n```json\n{json.dumps(p.detalhes, ensure_ascii=False, indent=2)}\n```\n\n" if p.detalhes else "")
+        + (f"## Log (últimas linhas)\n```\n{log}\n```\n" if log else ""), encoding="utf-8")
+    _abrir_terminal(claude, f"Deu um erro no app VNZ Clipper. Leia {arq} (o erro e o log), ache a causa no código "
+                            "deste projeto e me explique em português antes de consertar.")
+    return {"ok": True, "arquivo": str(arq)}
+
+
+@app.get("/api/metricas")
+def ver_metricas():
+    """O ritmo de cada rede (quantos por dia e por quê) e quando os números foram puxados."""
+    cfg, _ = _config()
+    ritmo = metricas.ler_ritmo()
+    ligado = cfg["ritmo_automatico"]
+    ajuste = ritmo["ajuste"] if ligado else {}
+    return {"ligado": ligado, "coletado": metricas.ler_metricas().get("coletado") or "", "erro": METRICAS["erro"],
+            "tem_buffer": bool(os.getenv("BUFFER_ACCESS_TOKEN", "").strip()),
+            "redes": [{"rede": r, "por_dia": metricas.por_dia(cfg["posts_por_dia"], r, ajuste),
+                       "teto": max(cfg["posts_por_dia"], metricas.TETO.get(r, 0)),
+                       "motivo": ritmo["motivo"].get(r, "") if ligado else ""} for r in cfg["redes"]]}
+
+
+@app.post("/api/metricas/atualizar")
+def atualizar_metricas():
+    t = enfileirar(Tarefa("metricas", "puxar as views das redes"), lambda t: _medir(t, forcar=True), fila="postagem")
+    return {"tarefa": t.id}
 
 
 @app.get("/api/historico")

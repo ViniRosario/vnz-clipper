@@ -32,6 +32,7 @@ GLOBAL = {
     "postagem_automatica": False,
     "carencia_min": 30,
     "youtube_via": "buffer",
+    "ritmo_automatico": True,
     "volta_min": 30,
     "buscar_cada_h": 6,
     "limpar_trabalho_dias": 7,
@@ -222,6 +223,8 @@ def _conferir(texto: str, arquivo: Path) -> dict:
         raise ErroConfig(f"{arquivo.name}: modo precisa ser {' ou '.join(MODOS)} (está {c['modo']!r})")
     if c["youtube_via"] not in VIAS_YOUTUBE:
         raise ErroConfig(f"{arquivo.name}: youtube_via precisa ser {' ou '.join(VIAS_YOUTUBE)} (está {c['youtube_via']!r})")
+    if not isinstance(c["ritmo_automatico"], bool):
+        raise ErroConfig(f"{arquivo.name}: ritmo_automatico precisa ser on ou off (está {c['ritmo_automatico']!r})")
     if not isinstance(c["postagem_automatica"], bool):
         raise ErroConfig(f"{arquivo.name}: postagem_automatica precisa ser on ou off (está {c['postagem_automatica']!r})")
     try:

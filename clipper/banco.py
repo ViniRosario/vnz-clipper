@@ -231,6 +231,20 @@ class Banco:
                 "'falhou' THEN 'reserva' ELSE status END WHERE id = ? AND status IN ('falhou', 'escolhido')",
                 (corte_id,)).rowcount > 0
 
+    def descartar_video(self, id: str) -> bool:
+        """O "Descartar" do painel de falhas: o vídeo sai da fila de vez (a busca não traz de volta)."""
+        with self.con:
+            return self.con.execute("UPDATE videos SET status = 'descartado', proxima_tentativa = NULL WHERE id = ? AND "
+                                    "(status = 'bloqueado' OR (status = 'novo' AND (falhas > 0 OR proxima_tentativa "
+                                    "IS NOT NULL)))", (id,)).rowcount > 0
+
+    def descartar_falha(self, corte_id: int) -> bool:
+        """O "Descartar" de um corte que falhou na montagem: libera a vaga do dia e o trecho nunca volta."""
+        with self.con:
+            return self.con.execute("UPDATE cortes SET status = 'descartado', dia = NULL WHERE id = ? AND "
+                                    "(status = 'falhou' OR (status = 'escolhido' AND falhas > 0))",
+                                    (corte_id,)).rowcount > 0
+
     def contar(self, preset: str | None = None) -> dict:
         """Quantos vídeos e cortes em cada situação (pra fila por etapa do app). preset None = todos."""
         filtro, args = ("AND preset = ?", (preset,)) if preset else ("", ())

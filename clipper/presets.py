@@ -31,7 +31,7 @@ PADRAO = {
                 "duracao_min": 3, "duracao_max": 90, "altura_min": 360},
     "texto": {"nome_canal": "", "marca": "", "idioma": "pt", "tom": "", "regras": "", "tipos": [],
               "hashtags_base": "", "credito": "🎥 Créditos: {canal} — {link}", "rodape": "", "vocabulario": ""},
-    "estilo": {"layout": "tweet", "template": "", "logo": "", "versao_ig": True, "legenda": True,
+    "estilo": {"layout": "tweet", "template": "", "logo": "", "versao_ig": False, "legenda": True,
                "titulo_na_tela": True, "cortar_silencio": True, "normalizar_audio": True, "marca_dagua": "",
                "desfocar_overlay": True, "capa": "auto"},
     "publicacao": {"auto_publish": True, "contas": {}, "cadencia": {}},

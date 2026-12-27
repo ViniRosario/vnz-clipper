@@ -125,7 +125,7 @@ O modo manual (app e skill) continua igual, e o automático nunca posta um corte
 - O que aconteceu em cada rodada: `~\vnz-cortes\logs\auto-AAAA-MM-DD.log`. Resumo por etapa e preset (deu certo,
   erro, quanto tempo) em `~\vnz-cortes\logs\eventos-AAAA-MM.jsonl`.
 - Alertas: etapa que falha, corte esperando aprovação, pouco espaço no disco (`espaco_minimo_gb`) e config com erro
-  aparecem na aba Automático, como notificação do Windows e, com `ALERTA_WEBHOOK` no `.env`, num webhook (Discord ou
+  aparecem no Início do app, como notificação do Windows e, com `ALERTA_WEBHOOK` no `.env`, num webhook (Discord ou
   Slack). O mesmo problema só avisa de novo depois de 6 h, ou quando volta depois de resolvido.
 - Limpeza (uma vez por dia): pasta de trabalho parada há 7 dias é apagada (a de corte na reserva só perde os downloads)
   e log com mais de 30 dias também. Os cortes prontos nunca são apagados.

@@ -201,6 +201,22 @@ def ver_video(video_id: str, conta: str = "") -> dict:
             "externalLink": f"https://youtube.com/shorts/{video_id}"}
 
 
+def estatisticas(video_id: str, conta: str = "") -> dict:
+    """Views, curtidas e comentários do vídeo (1 unidade de cota). Tempo assistido só sai pela YouTube Analytics API,
+    que este app não usa."""
+    r = requests.get(f"{API}/videos", params={"part": "statistics", "id": video_id}, timeout=30,
+                     headers={"Authorization": f"Bearer {token_de_acesso(conta)}"})
+    if r.status_code != 200:
+        raise ErroYouTube(f"YouTube: {_erro(r)}")
+    itens = r.json().get("items") or []
+    if not itens:
+        raise ErroYouTube("o vídeo não está mais no canal (apagado ou de outra conta)")
+    st = itens[0].get("statistics") or {}
+    return {"views": int(st.get("viewCount", 0)), "curtidas": int(st.get("likeCount", 0)),
+            "comentarios": int(st.get("commentCount", 0)), "atualizado": datetime.now().astimezone().isoformat(
+                timespec="minutes")}
+
+
 # ---- login (uma vez por conta): abre o navegador, você autoriza, o refresh token vai pro .env
 def _pkce() -> tuple[str, str]:
     verificador = secrets.token_urlsafe(64)

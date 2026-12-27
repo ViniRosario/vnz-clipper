@@ -69,7 +69,7 @@ def pendentes_de_hoje(pasta_cortes: Path, hoje) -> int:
 
 def volta(cfgs: list[dict], banco: Banco, pasta_cortes: Path, agora: datetime, log, estado: dict,
           ytdlp=None, processar=None, montar=None, simular: bool = False, avisar=None, resolver=None,
-          pasta_eventos: Path | None = None, casa: Path | None = None) -> bool:
+          pasta_eventos: Path | None = None, casa: Path | None = None, medir=None) -> bool:
     """Uma volta completa. Devolve False se alguma etapa falhou (o alerta já foi dado)."""
     ytdlp = ytdlp or buscar.ytdlp
     avisar = avisar or alertas.alertar
@@ -128,10 +128,24 @@ def volta(cfgs: list[dict], banco: Banco, pasta_cortes: Path, agora: datetime, l
         n = pendentes_de_hoje(pasta_cortes, hoje)
         chave = f"aprovar:{hoje.isoformat()}"
         if n and not any(a["chave"] == chave for a in alertas.ler()):       # uma vez por dia
-            avisar(chave, "Cortes esperando aprovação", f"{n} corte(s) de hoje esperando você na aba Automático "
+            avisar(chave, "Cortes esperando aprovação", f"{n} corte(s) de hoje esperando você no Início "
                                                       "do app.", nivel="info")
 
     g = cfgs[0] if cfgs else config.ler_global()
+    if medir and not simular:       # views dos posts e ritmo por rede (postador/vnz_postador/metricas.py), 1x por dia
+        try:
+            ritmo = medir(g, log=log)
+            if ritmo:
+                msg = " ".join(m for m in ritmo["motivo"].values() if m)
+                log(f"== MÉTRICAS == {msg}")
+                eventos.registrar("metricas", "", True, msg, 0, pasta_eventos)
+            resolver("metricas")
+        except JaRodando:
+            pass
+        except Exception as e:
+            log(f"MÉTRICAS parou: {e}")
+            eventos.registrar("metricas", "", False, str(e), 0, pasta_eventos)
+            avisar("metricas", "Não consegui puxar as views", f"{e}. O ritmo de posts fica como estava.")
     if vencido(estado, "limpeza", 24, agora):
         em_uso = {Path(c["video"]["pasta"]).name for s in ("reserva", "escolhido") for c in banco.cortes(s)
                   if c.get("video") and c["video"].get("pasta")}
@@ -184,7 +198,9 @@ def main() -> int:
             estado = ler_estado()
             banco = Banco()
             try:
-                return 0 if volta(cfgs, banco, pasta_cortes(), agora, log, estado, simular=a.simular) else 1
+                from vnz_postador import metricas
+                return 0 if volta(cfgs, banco, pasta_cortes(), agora, log, estado, simular=a.simular,
+                                  medir=metricas.rodar) else 1
             finally:
                 banco.fechar()
                 salvar_estado(estado)

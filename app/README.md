@@ -17,26 +17,37 @@ precisa. A janela preta é o servidor: feche ela pra desligar o app.
   ```
 - **Buffer**: `BUFFER_ACCESS_TOKEN` no `.env` da raiz (veja `postador/README.md`).
 
-O topo do app mostra ✓/✗ pra Skill, Claude e Buffer.
+O topo do app só mostra ✗ quando falta alguma coisa (Skill, Claude ou Buffer).
 
 ## Telas
-- **Novo corte**: cola o link (ou busca as últimas lives e vídeos do Coringa) → o app baixa, transcreve e o Claude sugere momentos →
-  você marca quais viram vídeo, ajusta o título e manda montar.
-- **Automático**: troca entre **Manual** e **Automático**, liga/desliga a aprovação, roda o modo automático na hora
-  ("Rodar agora") e mostra os cortes esperando você **aprovar ou descartar**, a fila de hoje e a reserva (momentos bons
-  guardados pros próximos dias). No Automático, aprovar já agenda no próximo horário livre. O que você muda aqui fica no
-  `config.yaml` da raiz. Pra rodar todo dia sozinho, veja o `README.md` da raiz.
-- **Cortes do dia**: assiste, edita título/legenda/hashtags, posta agora, agenda num horário ou descarta
-  (vai pra `descartados`, não apaga). "Agendar os que faltam do dia" põe eles nos próximos horários livres, com as
-  regras da postagem automática.
-- **Postagens**: liga a **postagem automática** (todo corte pronto, inclusive os feitos à mão, vai sozinho pro próximo
-  horário livre, sem cara de spam: poucos por dia, distância entre eles, minuto sorteado por rede; regras em `postador/README.md`), mostra a
-  fila com os horários e o status de cada post no Buffer (agendado / publicado / erro) com o link. A postagem
-  automática só roda com o app aberto.
-- **Histórico**: anota views e retenção; o Claude lê isso pra repetir o que funcionou.
-- **Tarefas** (lateral): progresso ao vivo e log de cada etapa. Edição roda uma por vez; postagem tem fila própria.
-  Se o YouTube recusar o trecho de algum corte, os outros saem e aparece **"Refazer os que faltaram"**: monta só
-  esses, sem repetir os prontos.
+São três abas. O modo automático e os presets ficam **escondidos** enquanto o automático está desligado (o app fica só
+com "cole o link e corte"). Pra ver, marque "Mostrar o modo automático e os presets" em Configurar › Postagem. Com o
+automático ligado, eles sempre aparecem. O link que você cola nunca usa preset: qualquer tamanho, o Claude acha os
+melhores momentos.
+- **Início**: o que está acontecendo agora e o que espera você.
+  - Em cima: se está em **Manual** ou **Automático** (troca ali), quando roda sozinho, os presets ligados (e se cada um
+    posta direto ou espera aprovação) e o botão **Rodar agora**. Se algo impede o automático de funcionar (nenhum
+    preset ligado, falta a chave do Buffer, o Windows não agenda), aparece um aviso amarelo.
+  - **Cortar uma live ou vídeo** (sempre visível): cola o link, ou pesquisa nos canais dos presets → o app baixa,
+    transcreve e o Claude sugere momentos. O botão "+ Cortar uma live" da aba Cortes traz pra cá.
+  - **Esperando você**: os momentos de uma live que você mandou preparar (marca quais viram vídeo e manda montar) e os
+    cortes que esperam **aprovar ou descartar**. No Automático, aprovar já agenda no próximo horário livre.
+  - **Deu erro**: vídeo, montagem ou envio que falhou, com "Tentar de novo".
+  - **Como está a fila do automático** (fechado por padrão): números por etapa, o que foi escolhido hoje e a reserva.
+- **Cortes**: tudo que já foi cortado.
+  - **Por dia**: assiste, edita título/legenda/hashtags (salva sozinho ao sair do campo), posta agora, agenda ou
+    descarta (vai pra `descartados`, não apaga). Filtra por situação. "Agendar os que faltam do dia" põe eles nos
+    próximos horários livres.
+  - **Publicados**: o status de cada post no Buffer (agendado / publicado / erro) com o link.
+  - **Desempenho**: anota views e retenção; o Claude lê isso pra repetir o que funcionou.
+- **Configurar**:
+  - **Presets**: liga/desliga cada nicho e a aprovação dele; **Editar** abre um formulário (fontes, texto, visual). Contas
+    do Buffer, cadência e ajustes finos ficam em "Editar o arquivo (avançado)".
+  - **Postagem**: horários e limites (valem pra tudo) e se os cortes feitos à mão vão sozinhos pro Buffer (só com o app
+    aberto; regras em `postador/README.md`).
+- **Rodando** (lateral, só aparece quando tem tarefa): progresso ao vivo e detalhes de cada etapa. Edição roda uma por
+  vez; postagem tem fila própria. Se o YouTube recusar o trecho de algum corte, os outros saem e aparece **"Refazer os
+  que faltaram"**: monta só esses, sem repetir os prontos.
 
 ## Código
 ```

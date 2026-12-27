@@ -81,6 +81,19 @@ def liberar_falha(chave_corte: str, rede: str | None = None) -> bool:
     return tirou
 
 
+def ignorar_falha(chave_corte: str, rede: str) -> bool:
+    """O "Descartar" do app: a postagem sozinha para de tentar essa rede desse corte e o erro some do painel. Postar
+    pelo botão do corte continua valendo. Chame com a trava da postagem."""
+    falhas = ler_falhas()
+    f = falhas.get(chave_corte, {}).get(rede)
+    if not f or f.get("ignorado"):
+        return False
+    f["ignorado"] = True
+    f["tentativas"] = max(f.get("tentativas", 0), MAX_FALHAS)      # pode_tentar já não deixa
+    _arq_falhas().write_text(json.dumps(falhas, ensure_ascii=False, indent=2), encoding="utf-8")
+    return True
+
+
 def conta_chave(conta: str) -> str:
     """Como a conta entra na conta dos limites: o mesmo texto (sem diferença de maiúscula) = a mesma conta."""
     return (conta or "").strip().lower()

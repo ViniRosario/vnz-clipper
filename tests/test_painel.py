@@ -5,7 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
 
@@ -169,11 +169,95 @@ class TestFila(Base):
         with self.assertRaises(HTTPException):
             main.tentar_de_novo(main.PedidoTentar(tipo="video", id="v"))
 
+    def test_descartar_falha_de_cada_etapa_some_e_nao_volta(self):
+        self.video("v", "lives")
+        for _ in range(3):
+            self.b.falhou("v", "vídeo privado")
+        self.video("w", "lives")
+        self.b.processado("w", "pasta")
+        c = self.b.guardar_momentos("w", [{"inicio": 10, "fim": 40, "nota": 90, "titulo": "X"}])[0]
+        self.b.escolher(c["id"], HOJE, "novo")
+        self.b.corte_falhou(c["id"], "ffmpeg quebrou")              # ainda ia tentar de novo: ocupa a vaga do dia
+        envio = f"{HOJE}/01 - Y.mp4"
+        (self.pasta / "postagem_falhas.json").write_text(json.dumps(
+            {envio: {"tiktok": {"tentativas": 2, "proxima": "2026-12-26T10:00", "erro": "401"},
+                     "youtube": {"tentativas": 1, "proxima": "2026-12-26T10:00", "erro": "500"}}}), encoding="utf-8")
+
+        main.descartar_falha(main.PedidoTentar(tipo="video", id="v"))
+        main.descartar_falha(main.PedidoTentar(tipo="corte", id=str(c["id"])))
+        main.descartar_falha(main.PedidoTentar(tipo="envio", id=envio, rede="tiktok"))
+        self.assertEqual([(f["tipo"], f.get("rede")) for f in main.ver_fila()["falhas"]], [("envio", "youtube")])
+
+        self.video("v", "lives")                                      # a busca acha de novo: continua fora
+        self.assertEqual(self.b.video("v")["status"], "descartado")
+        self.assertEqual(self.b.do_dia(HOJE), [])                     # a vaga do dia ficou livre
+        self.assertNotIn("X", [x["titulo"] for x in self.b.cortes("reserva")])
+        falhas = main.acoes.ler_falhas()
+        self.assertFalse(main.acoes.pode_tentar(falhas, self.pasta / envio, "tiktok", datetime(2027, 1, 1)))
+        with self.assertRaises(HTTPException):                       # descartar duas vezes: já não existe
+            main.descartar_falha(main.PedidoTentar(tipo="envio", id=envio, rede="tiktok"))
+
 
     def test_com_um_preset_so_os_videos_sem_dono_contam_pra_ele(self):
         (self.presets / "memes.yaml").unlink()
         self.video("velho", "")
         self.assertEqual(main.ver_fila()["fila"][0]["buscar"]["na_fila"], 1)
+
+
+class TestFormularioPreset(Base):
+    def test_le_os_campos_e_grava_so_o_que_mudou(self):
+        self.preset("lives.yaml", "# meu\nnome: lives\nfontes:\n  canais: []   # um por linha\ntexto:\n  tom: \"\"\n")
+        p = main.ver_preset("lives.yaml")
+        self.assertEqual((p["campos"]["nome"], p["campos"]["fontes"]["canais"], p["campos"]["escolha"]["cortes_por_dia"]),
+                         ("lives", [], 3))
+        main.mudar_preset("lives.yaml", main.ChavesPreset(
+            canais=[" https://www.youtube.com/@a ", "", "https://www.youtube.com/@b"], tom="engraçado: casual",
+            regras="linha 1\nlinha 2", cortes_por_dia=2, legenda=False))
+        texto = (self.presets / "lives.yaml").read_text(encoding="utf-8")
+        self.assertIn("# meu", texto)
+        p = presets.conferir(texto, "lives.yaml")
+        self.assertEqual(p["fontes"]["canais"], ["https://www.youtube.com/@a", "https://www.youtube.com/@b"])
+        self.assertEqual((p["texto"]["tom"], p["texto"]["regras"], p["escolha"]["cortes_por_dia"], p["estilo"]["legenda"]),
+                         ("engraçado: casual", "linha 1\nlinha 2", 2, False))
+
+    def test_valor_fora_do_limite_nao_grava(self):
+        self.preset("a.yaml", "nome: a\n")
+        with self.assertRaises(config.ErroConfig):
+            main.mudar_preset("a.yaml", main.ChavesPreset(cortes_por_dia=99))
+        self.assertEqual((self.presets / "a.yaml").read_text(encoding="utf-8"), "nome: a\n")
+
+    def test_preset_quebrado_abre_sem_campos(self):
+        self.preset("ruim.yaml", "tratamento: medio\n")
+        self.assertIsNone(main.ver_preset("ruim.yaml")["campos"])
+
+
+class TestInicio(Base):
+    def setUp(self):
+        super().setUp()
+        for p in (mock.patch.object(main.alertas, "ARQUIVO", self.raiz / "alertas.json"),
+                  mock.patch.object(main.modo_auto, "CASA", self.raiz),
+                  mock.patch.object(main, "_agendamento", lambda: {"agendado_as": "09:00", "agendado_cada": 0}),
+                  mock.patch.dict(os.environ, {"BUFFER_ACCESS_TOKEN": "x"})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_automatico_sem_preset_ligado_avisa(self):
+        self.preset("a.yaml", "nome: a\nativo: off\n")
+        self.assertIn("Nenhum preset ligado", " ".join(main.ver_automatico()["avisos"]))
+        main.mudar_preset("a.yaml", main.ChavesPreset(ativo=True))
+        self.assertEqual(main.ver_automatico()["avisos"], [])
+
+    def test_manual_nao_reclama_de_preset(self):
+        config.ARQUIVO.write_text("modo: manual\n", encoding="utf-8")
+        self.assertEqual(main.ver_automatico()["avisos"], [])
+
+    def test_alerta_de_aprovacao_some_quando_nao_tem_mais_pendente(self):
+        self.preset("a.yaml", "nome: a\n")
+        main.alertas.alertar(f"aprovar:{HOJE}", "Cortes esperando aprovação", "3 corte(s)", nivel="info",
+                             notificar=lambda *a: None, webhook=lambda *a: None)
+        main.alertas.alertar("buscar:a", "Busca falhou", "sem internet", notificar=lambda *a: None,
+                             webhook=lambda *a: None)
+        self.assertEqual([a["chave"] for a in main.ver_automatico()["alertas"]], ["buscar:a"])
 
 
 if __name__ == "__main__":

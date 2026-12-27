@@ -76,7 +76,8 @@ def fila(banco: Banco, nomes: list[str], pasta_cortes: Path, reg: dict, falhas_e
                        "desistiu": n.get("cortes_falhou", 0)},
             "aprovar": {"esperando": aprovar},
             "postar": {"esperando": esperando, "agendados": agendados,
-                       "com_erro": sum(1 for c in prontos if c["arquivo"] in falhas_envio)},
+                       "com_erro": sum(1 for c in prontos if any(not f.get("ignorado") for f in
+                                                                 falhas_envio.get(c["arquivo"], {}).values()))},
             "ultimo": {etapa: ult.get((nome, etapa)) for etapa in ("buscar", "escolher", "editar")},
         })
     return linhas
@@ -94,6 +95,8 @@ def falhas(banco: Banco, falhas_envio: dict, max_envio: int) -> list[dict]:
              "desistiu": c["status"] == "falhou"} for c in cortes]
     for chave, redes in falhas_envio.items():
         for rede, f in redes.items():
+            if f.get("ignorado"):           # você descartou no app
+                continue
             out.append({"tipo": "envio", "id": chave, "rede": rede, "preset": "", "titulo": chave, "url": "",
                         "erro": f.get("erro", ""), "tentativas": f.get("tentativas", 0),
                         "proxima": f.get("proxima", ""), "desistiu": f.get("tentativas", 0) >= max_envio})

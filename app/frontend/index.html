@@ -11,180 +11,264 @@
   <header>
     <div class="marca"><img src="/logo.png" alt=""><span>VNZ Clipper</span></div>
     <nav id="abas">
-      <button data-aba="novo" class="ativa">Novo corte</button>
-      <button data-aba="automatico">Automático <span id="conta-pendentes" class="conta" hidden></span></button>
-      <button data-aba="presets">Presets</button>
-      <button data-aba="cortes">Cortes do dia</button>
-      <button data-aba="postagens">Postagens</button>
-      <button data-aba="historico">Histórico</button>
+      <button data-aba="inicio" class="ativa">Início <span id="conta-pendentes" class="conta" hidden></span></button>
+      <button data-aba="cortes">Cortes</button>
+      <button data-aba="configurar">Configurar</button>
     </nav>
     <div id="saude"></div>
   </header>
 
+  <div id="reabrir" hidden>O app foi atualizado, mas o servidor aberto ainda é o antigo: <b>feche a janela preta do
+    VNZ Clipper e abra de novo</b> pelo abrir.cmd. Até lá, alguns botões dão erro.</div>
+
   <div id="corpo">
     <main>
-      <!-- ============ NOVO CORTE ============ -->
-      <section id="aba-novo" class="aba">
-        <div class="bloco">
-          <h2>Cortar uma live</h2>
-          <form id="form-link" class="linha">
-            <input id="link" type="url" placeholder="Cole o link da live ou vídeo (YouTube, Twitch…)" required>
-            <label class="pequeno">Cortes
-              <select id="quantos"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
-            </label>
-            <button class="primario">Preparar</button>
-          </form>
-          <p class="dica">O app baixa o áudio, transcreve, acha os picos de reação e o Claude sugere os melhores momentos. Você escolhe quais viram vídeo.</p>
-        </div>
-
-        <div id="escolhas"></div>
-
-        <div class="bloco">
-          <h2>Lives e vídeos dos canais do preset</h2>
-          <form id="form-busca" class="linha">
-            <input id="termo" placeholder="vazio = últimas lives e vídeos dos canais do preset">
-            <button>Buscar</button>
-          </form>
-          <div id="resultados" class="grade-busca"></div>
-        </div>
-      </section>
-
-      <!-- ============ MODO AUTOMÁTICO ============ -->
-      <section id="aba-automatico" class="aba" hidden>
-        <div class="bloco">
+      <!-- ============ INÍCIO: o que está acontecendo e o que espera você ============ -->
+      <section id="aba-inicio" class="aba">
+        <div class="bloco status so-auto">
           <div class="linha">
-            <h2>Modo</h2>
+            <div class="status-txt">
+              <div id="status-titulo" class="grande">…</div>
+              <div id="status-texto" class="dica"></div>
+            </div>
+            <span class="espaco"></span>
             <div id="modo" class="chave" role="group" aria-label="Modo">
               <button data-modo="manual">Manual</button>
               <button data-modo="automatico">Automático</button>
             </div>
-            <span class="espaco"></span>
-            <label class="interruptor"><input type="checkbox" id="aprovacao"><span>Aprovar antes de postar</span></label>
             <button id="rodar-agora" class="primario">Rodar agora</button>
           </div>
-          <p id="modo-texto" class="dica"></p>
-          <div id="modo-erro" class="aviso-auto"></div>
+          <div id="status-presets" class="redes"></div>
+          <ul id="avisos" class="avisos" hidden></ul>
+        </div>
+
+        <div id="painel-novo" class="bloco novo-corte">
+          <div id="tipo-novo" class="chave grande-chave" role="group" aria-label="O que fazer">
+            <button type="button" data-tipo="live" class="ativa">✂ Cortar live</button>
+            <button type="button" data-tipo="meme">↻ Repostar meme</button>
+          </div>
+          <form id="form-link" class="linha">
+            <input id="link" type="url" placeholder="Cole o link da live ou do vídeo longo (YouTube, Twitch…)" required>
+            <button class="primario" id="botao-novo">Preparar cortes</button>
+          </form>
+          <p class="dica so-live">O app baixa, transcreve e o Claude acha <b>todos os momentos bons</b> (nota 85 ou mais; vídeo fraco rende menos,
+            live boa rende mais). Leva alguns minutos; quando
+            terminar, eles aparecem aqui embaixo em <b>Esperando você</b> pra você escolher quais viram vídeo.</p>
+          <p class="dica so-meme" hidden>O app baixa o vídeo <b>inteiro</b> (até 3 minutos), sem cortar nada, e o Claude
+            escreve o título e a legenda. Quando terminar, aparece em <b>Esperando você</b> pra você conferir e montar.</p>
+          <h3 class="sub">Ou pesquise vídeos recentes</h3>
+          <form id="form-busca" class="linha">
+            <input id="termo" placeholder="Palavra pra buscar (vazio = as lives e vídeos mais recentes)">
+            <button>Pesquisar</button>
+          </form>
+          <div id="resultados" class="grade-busca"></div>
         </div>
 
         <div id="alertas" class="bloco alertas" hidden>
-          <div class="linha"><h3 class="sub">Alertas</h3><span class="espaco"></span>
-            <button id="alertas-vistos">Já vi</button></div>
+          <div class="linha"><h3>Alertas</h3><span class="espaco"></span><button id="alertas-vistos" class="mini">Já vi</button></div>
           <div id="lista-alertas"></div>
         </div>
 
-        <div class="bloco">
-          <h2>Fila por etapa</h2>
-          <div class="tabela-rolagem"><table id="tabela-fila" class="fila-etapas"></table></div>
-          <p class="dica">Um número pequeno embaixo da etapa é o que está esperando pra tentar de novo ou saiu da fila;
-            o ponto mostra como foi a última vez (passe o mouse pra ver quando e o erro).</p>
+        <div class="titulo-secao linha">
+          <h2>Esperando você</h2>
+          <span class="espaco"></span>
+          <label class="pequeno" id="filtro-preset-rotulo" hidden>Preset <select id="filtro-preset"></select></label>
         </div>
-
-        <div class="linha"><h3 class="sub" id="titulo-pendentes">Esperando sua aprovação</h3><span class="espaco"></span>
-          <label class="pequeno" id="filtro-preset-rotulo" hidden>Preset <select id="filtro-preset"></select></label></div>
+        <div id="escolhas"></div>
         <div id="lista-pendentes" class="grade-cortes"></div>
 
         <div class="bloco" id="bloco-falhas" hidden>
-          <h2>Falhas</h2>
+          <h2>Deu erro</h2>
           <div id="lista-falhas"></div>
-          <p class="dica">Tentar de novo tira a espera e zera as tentativas: vídeo e corte voltam na próxima volta do
-            automático; envio volta na próxima postagem (ou clique em Agendar a fila agora, na aba Postagens).</p>
         </div>
 
-        <div class="bloco filas">
-          <div>
-            <h3 id="titulo-hoje">Hoje</h3>
-            <div id="fila-hoje"></div>
+        <details class="bloco detalhes so-auto">
+          <summary>Como está a fila do automático</summary>
+          <div class="tabela-rolagem"><table id="tabela-fila" class="fila-etapas"></table></div>
+          <div class="filas">
+            <div><h3 id="titulo-hoje">Hoje</h3><div id="fila-hoje"></div></div>
+            <div><h3>Reserva (pros próximos dias)</h3><div id="fila-reserva"></div></div>
           </div>
-          <div>
-            <h3>Reserva</h3>
-            <div id="fila-reserva"></div>
-          </div>
-        </div>
+        </details>
       </section>
 
-      <!-- ============ PRESETS ============ -->
-      <section id="aba-presets" class="aba" hidden>
-        <div class="bloco">
-          <div class="linha">
-            <h2>Presets</h2><span class="espaco"></span>
-            <form id="form-preset" class="linha"><input id="preset-nome" placeholder="nome do preset novo (ex.: memes)" required>
-              <button>Criar preset</button></form>
-          </div>
-          <p class="dica" id="presets-dica">Cada preset é um nicho: de onde vêm os vídeos, como cortar, o texto, o estilo e onde postar.
-            Vários podem ficar ligados ao mesmo tempo. Preset novo nasce desligado: preencha as fontes e ligue.</p>
-        </div>
-        <div id="lista-presets" class="grade-presets"></div>
-      </section>
-
-      <!-- ============ CORTES DO DIA ============ -->
+      <!-- ============ CORTES: tudo que já foi cortado, e cortar um novo ============ -->
       <section id="aba-cortes" class="aba" hidden>
-        <div class="bloco linha topo-cortes">
-          <label>Dia <select id="dia"></select></label>
+        <div class="linha barra-topo">
+          <div id="vista-cortes" class="chave" role="group" aria-label="Ver">
+            <button data-vista="dia" class="ativa">Por dia</button>
+            <button data-vista="buffer">Publicados</button>
+            <button data-vista="historico">Desempenho</button>
+          </div>
           <span class="espaco"></span>
-          <button id="agendar-dia" class="primario">Agendar o dia</button>
+          <button id="abrir-novo" class="primario">+ Cortar uma live</button>
         </div>
-        <div id="lista-cortes" class="grade-cortes"></div>
-      </section>
 
-      <!-- ============ POSTAGENS ============ -->
-      <section id="aba-postagens" class="aba" hidden>
-        <div class="bloco" id="bloco-auto">
-          <div class="linha">
-            <h2>Postagem automática</h2><span class="espaco"></span>
-            <label class="interruptor"><input type="checkbox" id="auto-ligado"><span id="auto-rotulo">desligada</span></label>
-          </div>
-          <p class="dica">Ligada (com o app aberto), cada corte pronto vai sozinho pro próximo horário livre no Buffer, inclusive os
-            que você monta à mão: esses esperam um tempo antes, pra você assistir e descartar se não gostar. No modo Automático, os cortes
-            dele já vão sozinhos mesmo com isto desligado. As regras abaixo valem pros dois e evitam cara de spam: poucos posts por dia,
-            distância entre um e outro e um minuto sorteado em cada rede.</p>
-          <div class="linha regras">
-            <label class="pequeno">Horários <input id="auto-horarios" class="largo" placeholder="12:00,18:00,21:00"></label>
-            <label class="pequeno" title="contando os postados à mão">Máx. por dia por rede <input id="auto-max" type="number" min="1" max="10"></label>
-            <label class="pequeno" title="entre dois posts na mesma rede">Distância mínima (h) <input id="auto-intervalo" type="number" min="0" max="12"></label>
-            <label class="pequeno" title="cada rede sai num minuto sorteado em volta do horário">Variação (± min) <input id="auto-variacao" type="number" min="0" max="60"></label>
-            <label class="pequeno" title="tempo pra você revisar o corte antes de ele entrar na fila">Espera antes de entrar (min) <input id="auto-carencia" type="number" min="0" max="1440"></label>
-          </div>
-          <div class="linha">
-            <span class="pequeno">Redes</span>
-            <label class="pequeno"><input type="checkbox" class="auto-rede" value="tiktok"> TikTok</label>
-            <label class="pequeno"><input type="checkbox" class="auto-rede" value="instagram"> Instagram</label>
-            <label class="pequeno"><input type="checkbox" class="auto-rede" value="youtube"> YouTube</label>
+        <div id="vista-dia">
+          <div class="linha barra-filtros">
+            <label class="pequeno">Dia <select id="dia"></select></label>
+            <label class="pequeno">Mostrar
+              <select id="filtro-situacao">
+                <option value="">todos</option>
+                <option value="esperando">esperando aprovação</option>
+                <option value="pronto">prontos, sem agendar</option>
+                <option value="agendado">agendados ou postados</option>
+              </select>
+            </label>
             <span class="espaco"></span>
-            <button id="auto-salvar">Salvar regras</button>
-            <button id="auto-agora" class="primario">Agendar a fila agora</button>
+            <button id="agendar-dia">Agendar os que faltam do dia</button>
           </div>
-          <div id="auto-estado" class="dica"></div>
-          <h3 class="sub">Próximas na fila</h3>
-          <div id="auto-plano"></div>
+          <div id="lista-cortes" class="grade-cortes"></div>
         </div>
 
-        <div class="bloco linha">
-          <h2>Postagens no Buffer</h2><span class="espaco"></span><button id="atualizar-postagens">Atualizar</button>
+        <div id="vista-buffer" hidden>
+          <div class="linha barra-filtros"><span class="dica">O que está agendado ou já saiu no Buffer.</span>
+            <span class="espaco"></span><button id="atualizar-postagens">Atualizar</button></div>
+          <div id="lista-postagens"></div>
         </div>
-        <div id="lista-postagens"></div>
+
+        <div id="vista-historico" hidden>
+          <div class="bloco ritmo" id="ritmo"></div>
+          <p class="dica barra-filtros">As views e a retenção vêm sozinhas das redes uma vez por dia (dá pra corrigir à mão). O Claude usa isso pra repetir o que funcionou.</p>
+          <div class="tabela-rolagem"><table id="tabela-historico"></table></div>
+        </div>
       </section>
 
-      <!-- ============ HISTÓRICO ============ -->
-      <section id="aba-historico" class="aba" hidden>
-        <div class="bloco">
-          <h2>Histórico</h2>
-          <p class="dica">Anote as views e a retenção de cada vídeo: o Claude usa isso pra repetir o que mais funcionou.</p>
+      <!-- ============ CONFIGURAR ============ -->
+      <section id="aba-configurar" class="aba" hidden>
+        <div class="linha barra-topo so-auto">
+          <div id="vista-config" class="chave" role="group" aria-label="Configurar">
+            <button data-vista="postagem" class="ativa">Postagem</button>
+            <button data-vista="presets">Presets</button>
+          </div>
         </div>
-        <div class="tabela-rolagem"><table id="tabela-historico"></table></div>
+
+        <div id="vista-presets" hidden>
+          <div class="bloco">
+            <div class="linha">
+              <p class="dica sem-margem">Cada preset é um nicho: de onde vêm os vídeos, como cortar e se o corte espera você aprovar.
+                Vários podem ficar ligados.</p>
+              <span class="espaco"></span>
+              <form id="form-preset" class="linha"><input id="preset-nome" placeholder="nome do preset novo" required>
+                <button>Criar preset</button></form>
+            </div>
+          </div>
+          <div id="lista-presets" class="grade-presets"></div>
+        </div>
+
+        <div id="vista-postagem">
+          <div class="bloco">
+            <h2>Horários e limites</h2>
+            <p class="dica sem-margem">Evitam cara de spam: poucos posts por dia e distância entre eles.</p>
+            <div class="grade-form">
+              <label>Horários<input id="auto-horarios" placeholder="12:00,18:00,21:00"></label>
+              <label title="contando os postados à mão">Máximo por dia em cada rede<input id="auto-max" type="number" min="1" max="10"></label>
+              <label>Distância mínima entre posts (horas)<input id="auto-intervalo" type="number" min="0" max="12"></label>
+              <label title="cada rede sai num minuto sorteado em volta do horário">Variação no horário (± min)<input id="auto-variacao" type="number" min="0" max="60"></label>
+            </div>
+            <div class="linha">
+              <span class="pequeno">Postar em</span>
+              <label class="pequeno"><input type="checkbox" class="auto-rede" value="tiktok"> TikTok</label>
+              <label class="pequeno"><input type="checkbox" class="auto-rede" value="instagram"> Instagram</label>
+              <label class="pequeno"><input type="checkbox" class="auto-rede" value="youtube"> YouTube</label>
+            </div>
+          </div>
+
+          <div class="bloco">
+            <h2>Postar sozinho</h2>
+            <p class="dica sem-margem">Ligado, todo corte pronto vai sozinho pro Buffer no próximo horário livre (só com o
+              app aberto). Desligado, você posta ou agenda cada um em Cortes.</p>
+            <div class="grade-form">
+              <label class="interruptor"><input type="checkbox" id="auto-ligado"><span id="auto-rotulo">Postar sozinho (com o app aberto)</span></label>
+              <label title="tempo pra você assistir e descartar antes de entrar na fila">Esperar antes de postar (min)<input id="auto-carencia" type="number" min="0" max="1440"></label>
+            </div>
+          </div>
+
+          <div class="linha salvar-linha"><span class="espaco"></span><button id="auto-salvar" class="primario">Salvar</button></div>
+
+          <div class="bloco">
+            <div class="linha"><h2>Próximos a sair</h2><span class="espaco"></span>
+              <button id="auto-agora">Mandar pro Buffer agora</button></div>
+            <div id="auto-estado" class="dica"></div>
+            <div id="auto-plano"></div>
+          </div>
+
+          <div class="bloco">
+            <h2>Modo automático</h2>
+            <p class="dica sem-margem">O modo em que o PC acha os vídeos sozinho em canais que você escolhe (presets), corta e posta.
+              Fica escondido enquanto estiver desligado.</p>
+            <label class="interruptor" style="margin-top:10px"><input type="checkbox" id="mostrar-auto"> Mostrar o modo automático e os presets</label>
+          </div>
+        </div>
       </section>
     </main>
 
-    <aside>
-      <h3>Tarefas</h3>
-      <div id="tarefas"><p class="vazio">Nada rodando.</p></div>
+    <aside id="painel-tarefas" hidden>
+      <h3>Rodando</h3>
+      <div id="tarefas"></div>
     </aside>
   </div>
 
   <dialog id="dlg-preset" class="dlg-preset">
     <form method="dialog" id="form-editar-preset">
       <div class="linha"><h2 id="dlg-preset-titulo">Preset</h2><span class="espaco"></span>
-        <small class="vazio">Linhas com # são explicações: o modelo comentado está em presets\exemplos\modelo.yaml</small></div>
-      <textarea id="preset-texto" rows="28" spellcheck="false"></textarea>
+        <button type="button" id="preset-modo" class="mini">Editar o arquivo (avançado)</button></div>
+
+      <div id="preset-form">
+        <fieldset>
+          <legend>Básico</legend>
+          <div class="grade-form">
+            <label>Nome<input name="nome"></label>
+            <label>Tipo de vídeo
+              <select name="tratamento"><option value="longo">Lives e podcasts (acha os momentos)</option>
+                <option value="curto">Memes e clipes (vai inteiro)</option></select></label>
+            <label>Cortes por dia<input name="cortes_por_dia" type="number" min="1" max="10"></label>
+            <label title="0 a 100: abaixo disso o momento não vira corte">Nota mínima<input name="nota_minima" type="number" min="0" max="100"></label>
+          </div>
+          <label class="interruptor"><input type="checkbox" name="ativo"> Ligado (o automático usa este preset)</label>
+          <label class="interruptor"><input type="checkbox" name="aprovar"> Aprovar antes de postar (o corte espera você em Início)</label>
+        </fieldset>
+        <fieldset>
+          <legend>De onde vêm os vídeos</legend>
+          <label>Canais do YouTube ou Twitch (um por linha)<textarea name="canais" rows="3" placeholder="https://www.youtube.com/@canal"></textarea></label>
+          <label>Vídeos soltos (um link por linha)<textarea name="links" rows="2"></textarea></label>
+          <label>Pastas do PC (uma por linha)<textarea name="pastas" rows="2" placeholder="D:\Videos\entrada"></textarea></label>
+          <label>Assuntos com prioridade (separados por vírgula)<input name="tema"></label>
+        </fieldset>
+        <fieldset>
+          <legend>Texto dos posts</legend>
+          <div class="grade-form">
+            <label>Nome do seu canal<input name="nome_canal"></label>
+            <label>@ do seu canal<input name="marca"></label>
+            <label>Hashtags fixas<input name="hashtags_base" placeholder="#cortes #podcast"></label>
+            <label>Tom<input name="tom" placeholder="engraçado e casual"></label>
+          </div>
+          <label>Regras pro Claude (o que vale corte, o que evitar)<textarea name="regras" rows="3"></textarea></label>
+          <label>Crédito ({canal} e {link} viram o canal e o link do original)<input name="credito"></label>
+          <label>Última linha do post<input name="rodape"></label>
+        </fieldset>
+        <fieldset>
+          <legend>Visual</legend>
+          <label>Layout
+            <select name="layout"><option value="tweet">Tweet (fundo branco, vídeo num cartão)</option>
+              <option value="classico">Clássico (câmera em cima, jogo embaixo)</option>
+              <option value="tela_cheia">Tela cheia</option><option value="desfocado">Desfocado</option>
+              <option value="template">Template (imagem sua de fundo)</option></select></label>
+          <div class="linha">
+            <label class="pequeno"><input type="checkbox" name="legenda"> Legenda palavra por palavra</label>
+            <label class="pequeno"><input type="checkbox" name="titulo_na_tela"> Título na tela</label>
+            <label class="pequeno"><input type="checkbox" name="cortar_silencio"> Cortar pausas</label>
+            <label class="pequeno"><input type="checkbox" name="versao_ig"> Versão pro Instagram</label>
+          </div>
+        </fieldset>
+        <p class="dica">Contas do Buffer, cadência própria e ajustes finos: em "Editar o arquivo".</p>
+      </div>
+
+      <div id="preset-avancado" hidden>
+        <small class="vazio">Linhas com # são explicações. O modelo comentado está em presets\exemplos\modelo.yaml</small>
+        <textarea id="preset-texto" rows="26" spellcheck="false"></textarea>
+      </div>
+
       <p id="preset-erro" class="aviso-auto"></p>
       <div class="linha"><span class="espaco"></span><button value="cancelar" formnovalidate>Cancelar</button>
         <button id="preset-salvar" class="primario" value="salvar">Salvar</button></div>

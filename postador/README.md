@@ -23,10 +23,10 @@ O que já foi agendado fica em `postados.json` na pasta dos cortes: rodar de nov
 ## Postagem automática (sem cara de spam)
 Quem agenda sozinho:
 - **Modo automático** (`modo: automatico`): os cortes dele, assim que aprovados, pela rodada diária e pelo app aberto.
-- **Postagem automática** (aba Postagens, `postagem_automatica: on`): todos os cortes, inclusive os feitos à mão, de
+- **Postagem automática** (app: Configurar › Postagem, "Postar sozinho"; `postagem_automatica: on`): todos os cortes, inclusive os feitos à mão, de
   10 em 10 min enquanto o app estiver aberto.
 
-Na mão, `auto` agenda a fila inteira uma vez. As regras ficam no `config.yaml` da raiz (dá pra mudar na aba Postagens):
+Na mão, `auto` agenda a fila inteira uma vez. As regras ficam no `config.yaml` da raiz (dá pra mudar no app, em Configurar › Postagem):
 
 | regra | padrão | por quê |
 |---|---|---|
@@ -41,6 +41,19 @@ Na mão, `auto` agenda a fila inteira uma vez. As regras ficam no `config.yaml` 
 
 Fila: cortes mais novos primeiro. Uma rede falhando não trava as outras, e só a que falhou é tentada de novo; no app,
 erro do Buffer pausa o automático por 1 h. App, terminal e rodada agendada nunca postam ao mesmo tempo (um espera o outro). O texto vai com no máximo 5 hashtags (limite do Instagram).
+
+## Métricas e ritmo automático
+
+Uma vez por dia (com o app aberto, ou na volta do modo automático) o `metricas.py` puxa views, curtidas, comentários,
+compartilhamentos e tempo médio assistido de cada post enviado nos últimos 30 dias (YouTube 90): pelo Buffer, com a
+mesma chave da postagem, e o YouTube direto pela API do Google. Grava em `metricas.json` na pasta dos cortes e preenche
+o `historico.csv` (views por rede, retenção = tempo médio ÷ duração). Número anotado à mão só é trocado por um maior
+que zero. O Claude lê esses números ao escolher os momentos.
+
+Com `ritmo_automatico: on` (padrão), cada rede sobe ou desce 1 post por dia, no máximo uma vez por semana, comparando a
+mediana de views e a retenção da última semana fechada (posts de 2 a 9 dias atrás) com a anterior. Tetos: TikTok 4,
+Instagram 3, YouTube 3 por dia (`TETO` no `metricas.py`), e nunca mais que o número de `horarios_postagem`. O ajuste e o
+motivo ficam em `ritmo.json`; o app mostra em Cortes › Desempenho, com o botão "Atualizar números".
 
 ## YouTube direto (sem o Buffer)
 O Buffer limita quantos Shorts cada canal posta por dia (no fim de 2026: 1 por dia no plano grátis, 3 no pago). Com

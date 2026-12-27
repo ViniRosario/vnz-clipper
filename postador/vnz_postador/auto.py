@@ -14,12 +14,13 @@ from pathlib import Path
 
 from clipper import config
 
-from . import acoes
+from . import acoes, metricas
 from .corte import Corte
 
 CHAVES = {"automatico": "postagem_automatica", "horarios": "horarios_postagem", "redes": "redes",
           "max_por_dia": "posts_por_dia", "intervalo_h": "intervalo_h", "variacao_min": "variacao_min",
-          "carencia_min": "carencia_min", "dias_a_frente": "dias_a_frente", "validade_dias": "validade_dias"}
+          "carencia_min": "carencia_min", "dias_a_frente": "dias_a_frente", "validade_dias": "validade_dias",
+          "ritmo": "ritmo_automatico"}
 ANTECEDENCIA = timedelta(minutes=10)    # o Buffer só aceita horário no futuro
 
 
@@ -83,9 +84,10 @@ class DoCorte:
         return acoes.conta_chave(p["publicacao"]["contas"].get(rede, "") if p else "")
 
 
-def cabe(t: datetime, usados: list[datetime], regras: dict) -> bool:
+def cabe(t: datetime, usados: list[datetime], regras: dict, maximo: int | None = None) -> bool:
+    """maximo: posts por dia nessa rede já com o ritmo automático (metricas.por_dia); sem ele, o max_por_dia."""
     no_dia = sum(1 for x in usados if x.date() == t.date())
-    return no_dia < regras["max_por_dia"] and all(abs(t - x) >= timedelta(hours=regras["intervalo_h"]) for x in usados)
+    return no_dia < (maximo or regras["max_por_dia"]) and all(abs(t - x) >= timedelta(hours=regras["intervalo_h"]) for x in usados)
 
 
 def variacao(base: datetime, rede: str, minutos: int) -> timedelta:
@@ -143,13 +145,16 @@ def planejar(agora: datetime | None = None, regras: dict | None = None, dia: dat
     reg = acoes.ler_registro()
     oc = ocupacao(reg)
     do_corte = DoCorte(regras)
+    ajuste = metricas.ler_ritmo()["ajuste"] if regras.get("ritmo", True) else {}
     plano, sem_vaga = [], []
     for video, faltam in na_fila(agora, regras, reg, dia, so_do_auto, do_corte):
         rc = do_corte.regras_de(video)
         contas = {r: do_corte.conta(video, r) for r in faltam}
         for base in horarios_base(agora, rc):
             quando = {r: base + variacao(base, r, rc["variacao_min"]) for r in faltam}
-            if all(t > agora + ANTECEDENCIA and cabe(t, oc.get((contas[r], r), []), rc) for r, t in quando.items()):
+            if all(t > agora + ANTECEDENCIA and cabe(t, oc.get((contas[r], r), []), rc,
+                                                            metricas.por_dia(rc["max_por_dia"], r, ajuste))
+                   for r, t in quando.items()):
                 for r, t in quando.items():
                     oc.setdefault((contas[r], r), []).append(t)
                 plano.append({"video": video, "quando": quando})

@@ -223,7 +223,7 @@ def preparar(cfg: dict, banco: Banco, pasta_cortes: Path, hoje: date, ate: str, 
         ev("editar", False, str(e), time.monotonic() - t0)
         deu_certo = False
     prontos = [c for c in banco.do_dia(hoje.isoformat(), preset) if c["status"] == "pronto"]
-    log(f"{len(prontos)} corte(s) de hoje pronto(s)" + ("; aprove na aba Automático do app:" if cfg["modo_aprovacao"]
+    log(f"{len(prontos)} corte(s) de hoje pronto(s)" + ("; aprove no Início do app:" if cfg["modo_aprovacao"]
                                                         else ":"))
     for c in prontos:
         log(f"   {pasta_cortes / c['arquivo']}")
@@ -248,7 +248,7 @@ def main() -> int:
     try:
         cfg = config.ler()
         if a.agendado and cfg["modo"] != "automatico":
-            log("modo manual: a rodada agendada não roda (troque no app, aba Automático)")
+            log("modo manual: a rodada agendada não roda (troque no Início do app)")
             return 0
         cfgs = config.ler_todos()
         if not cfgs:

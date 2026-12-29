@@ -1766,9 +1766,11 @@ def escrever_textos(pasta, base, m, info, dur, arquivos, capa_ms=None):
     if capa_ms is not None:
         ficha["capa_ms"] = capa_ms
     (pasta / f"{base}.json").write_text(json.dumps(ficha, ensure_ascii=False, indent=2), encoding="utf-8")
-    # arquivo do PC: sem link pra creditar (e o caminho da sua pasta não vai pro post)
-    credito = "" if local else preencher(cfg().get("credito") or "", canal=info.get("canal"), link=fonte,
-                                         minuto=m["inicio"])
+    # arquivo do PC: sem link pra creditar (e o caminho da sua pasta não vai pro post). Crédito sem {link} (ex.: os
+    # @ do criador) vai igual: é o que marca o dono do vídeo no post.
+    modelo = cfg().get("credito") or ""
+    credito = "" if local and "{link}" in modelo else preencher(modelo, canal="" if local else info.get("canal"),
+                                                                link=fonte, minuto=m["inicio"])
     (pasta / f"{base}.txt").write_text(texto_post(m, credito, arquivos), encoding="utf-8")
 
 

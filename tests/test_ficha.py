@@ -74,6 +74,20 @@ class TestTextoDoPreset(Pasta):
         txt = self.txt(MOMENTO)
         self.assertIn("Fonte: LOUD Coringa (https://www.youtube.com/watch?v=v1&t=514s)\nSegue o @meupod\n", txt)
 
+    def test_arquivo_do_pc_leva_o_credito_sem_link_e_nunca_o_caminho(self):
+        local = {"url": "C:/Users/eu/material/drive/x.mp4", "titulo": "x", "canal": None}
+        d = self.pasta / "2026-12-29"
+        d.mkdir()
+        vnz._PRESET.update({"credito": "🎥 IG @zanoliniii | TikTok @lucaszanolini"})
+        vnz.escrever_textos(d, "01 - A", MOMENTO, local, 27, {"tiktok_shorts": "01 - A.mp4"})
+        txt = (d / "01 - A.txt").read_text(encoding="utf-8")
+        self.assertIn("🎥 IG @zanoliniii | TikTok @lucaszanolini\n", txt)
+        vnz._PRESET.update({"credito": "Fonte: {canal} ({link})"})
+        vnz.escrever_textos(d, "02 - B", MOMENTO, local, 27, {"tiktok_shorts": "02 - B.mp4"})
+        txt = (d / "02 - B.txt").read_text(encoding="utf-8")
+        self.assertNotIn("Fonte:", txt)
+        self.assertNotIn("material", txt)
+
     def test_preset_vazio_nao_herda_o_canal_do_config_json(self):
         vnz._PRESET.update({"marca": "", "hashtags_padrao": "", "rodape": ""})
         with mock.patch.object(vnz, "CONFIG") as conf:

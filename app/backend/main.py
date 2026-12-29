@@ -77,7 +77,7 @@ def arquivo_corte(dia: str, arquivo: str) -> Path:
 
 
 # =============================================================== estado geral
-VERSAO = 6      # sobe junto com o VERSAO do app.js quando a tela passa a depender de rota nova: diferente = reabrir
+VERSAO = 7      # sobe junto com o VERSAO do app.js quando a tela passa a depender de rota nova: diferente = reabrir
 
 
 @app.get("/api/estado")
@@ -191,7 +191,7 @@ def fazer(tid: int, p: PedidoFazer):
         raise HTTPException(409, "Esses momentos já foram mandados pra montagem. Acompanhe na lista de tarefas.")
     nome = orig.resultado["nome"]
     orig.status, orig.etapa = "ok", f"{len(p.momentos)} corte(s) mandados pra montagem"
-    estilo = p.estilo if p.estilo in ("tweet", "classico", "desfocado", "tela_cheia") else "tweet"
+    estilo = p.estilo if p.estilo in ("tweet", "classico", "desfocado", "tela_cheia", "preto") else "tweet"
     return enfileirar(Tarefa("fazer", f"{len(p.momentos)} corte(s): {orig.titulo}"),
                       _montar(nome, orig.titulo, p.momentos, estilo)).resumo()
 
@@ -894,6 +894,114 @@ def ver_metricas():
 def atualizar_metricas():
     t = enfileirar(Tarefa("metricas", "puxar as views das redes"), lambda t: _medir(t, forcar=True), fila="postagem")
     return {"tarefa": t.id}
+
+
+# =============================================================== automático simples (Início)
+# Dois cartões: "lives" (tratamento longo: acha os melhores momentos) e "repost" (curto: o Short inteiro, com o
+# cabeçalho tweet e o seu @). Cada um é um preset comum por baixo; o primeiro com aquele tratamento.
+AUTO_TIPOS = {
+    "lives": {"tratamento": "longo", "nome": "lives", "chaves": {}},
+    "repost": {"tratamento": "curto", "nome": "repost", "chaves": {"layout": "tweet", "duracao_max": 180}},
+}
+CANAL_OK = {
+    "lives": re.compile(r"^https?://(www\.|m\.)?(youtube\.com/(@[\w.\-]+|channel/[\w\-]+|c/[\w.\-]+)(/(videos|streams|shorts))?|"
+                        r"twitch\.tv/[\w]+)/?$", re.I),
+    "repost": re.compile(r"^https?://(www\.|m\.)?youtube\.com/(@[\w.\-]+|channel/[\w\-]+|c/[\w.\-]+)(/shorts)?/?$",
+                         re.I),
+}
+
+
+def _agendar_windows() -> None:
+    """Põe o worker no Agendador do Windows (scripts\\agendar-auto.ps1, sem admin). Separado pros testes trocarem."""
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                        str(RAIZ / "scripts" / "agendar-auto.ps1")], capture_output=True, text=True, timeout=120,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if r.returncode != 0:
+        raise HTTPException(500, "Não consegui pôr o automático no Agendador do Windows: "
+                                 + ((r.stderr or r.stdout).strip().splitlines() or ["erro desconhecido"])[-1])
+
+
+def _preset_do_tipo(tipo: str, criar: bool = False) -> Path | None:
+    alvo = AUTO_TIPOS[tipo]
+    for p in painel.listar_presets():
+        if not p["erro"] and p.get("tratamento") == alvo["tratamento"]:
+            return painel.arquivo_preset(p["arquivo"])
+    if not criar:
+        return None
+    arq = painel.arquivo_preset(f"{alvo['nome']}.yaml")
+    presets.criar(arq, {"ativo": False}, alvo["nome"])
+    texto = presets.trocar(arq.read_text(encoding="utf-8"), {"tratamento": alvo["tratamento"], **alvo["chaves"]})
+    presets.conferir(texto, arq.name)
+    _gravar_preset(arq, texto)
+    return arq
+
+
+def _cartao(tipo: str) -> dict:
+    arq = _preset_do_tipo(tipo)
+    if not arq:
+        return {"arquivo": "", "canais": [], "ativo": False, "auto_publish": True, "marca": "", "nome_canal": ""}
+    p = presets.ler(arq)
+    return {"arquivo": arq.name, "canais": p["fontes"]["canais"], "ativo": p["ativo"],
+            "auto_publish": p["publicacao"]["auto_publish"], "marca": p["texto"]["marca"],
+            "nome_canal": p["texto"]["nome_canal"]}
+
+
+@app.get("/api/auto-simples")
+def ver_auto_simples():
+    cfg, erro = _config()
+    agenda = _agendamento()
+    return {"modo": cfg["modo"], "agendado": bool(agenda.get("agendado_as") or agenda.get("agendado_cada")),
+            "avisos": _avisos(cfg, erro, agenda) if cfg["modo"] == "automatico" else [],
+            "lives": _cartao("lives"), "repost": _cartao("repost")}
+
+
+class AutoSimples(BaseModel):
+    model_config = {"extra": "forbid"}
+    canais: list[str] | None = None
+    ativo: bool | None = None
+    marca: str | None = None
+    nome_canal: str | None = None
+
+
+@app.put("/api/auto-simples/{tipo}")
+def mudar_auto_simples(tipo: Literal["lives", "repost"], p: AutoSimples):
+    """Muda o cartão e deixa o resto em ordem: ligar = posta sozinho (sem aprovar), modo automático e o Agendador
+    do Windows rodando; os dois desligados = volta pro manual."""
+    canais = None
+    if p.canais is not None:
+        canais = [c.strip().rstrip("/") for c in p.canais if c.strip()]
+        ruins = [c for c in canais if not CANAL_OK[tipo].match(c)]
+        if ruins:
+            raise HTTPException(400, f"Isso não é link de canal{' do YouTube' if tipo == 'repost' else ''}: "
+                                     f"{ruins[0]}. Use o endereço do canal, tipo https://www.youtube.com/@nome"
+                                     + (" ou https://www.twitch.tv/nome." if tipo == "lives" else "."))
+        canais = list(dict.fromkeys(re.sub(r"/(shorts|videos|streams)$", "", c, flags=re.I) for c in canais))
+    arq = _preset_do_tipo(tipo, criar=True)
+    atual = presets.ler(arq)
+    if p.ativo and not (canais if canais is not None else atual["fontes"]["canais"]):
+        raise HTTPException(400, "Cole pelo menos um canal antes de ligar.")
+    if p.ativo and tipo == "repost" and not ((p.marca if p.marca is not None else atual["texto"]["marca"]) or "").strip():
+        raise HTTPException(400, "Escreva o seu @ antes de ligar: ele vai no cabeçalho de cada vídeo.")
+    marca = p.marca.strip() if p.marca is not None else None
+    if marca is None and p.ativo and tipo == "repost":
+        marca = atual["texto"]["marca"].strip()      # o cabeçalho desenha o @ como está escrito: garante o "@"
+    if marca and not marca.startswith("@"):
+        marca = "@" + marca
+    cfg, _ = _config()
+    if p.ativo and cfg["modo"] != "automatico":
+        # no manual a tela mostra os dois desligados: o outro cartão não pode começar a rodar junto sem você marcar
+        for outro in AUTO_TIPOS:
+            if outro != tipo and _cartao(outro)["ativo"]:
+                mudar_preset(_cartao(outro)["arquivo"], ChavesPreset(ativo=False))
+    mudar_preset(arq.name, ChavesPreset(canais=canais, ativo=p.ativo, marca=marca, nome_canal=p.nome_canal,
+                                        auto_publish=True if p.ativo else None))
+    if p.ativo is not None:
+        algum = p.ativo or cfg["modo"] == "automatico" and any(_cartao(t)["ativo"] for t in AUTO_TIPOS)
+        config.mudar({"modo": "automatico" if algum else "manual"})
+        agenda = _agendamento()
+        if algum and not (agenda.get("agendado_as") or agenda.get("agendado_cada")):
+            _agendar_windows()
+    return ver_auto_simples()
 
 
 @app.get("/api/historico")

@@ -205,5 +205,73 @@ class TestBuscar(unittest.TestCase):
         self.assertEqual(buscar.acervo(self.b, {**c, "tema": "gta 6, gta vi"}, HOJE)[0]["id"], "g")
 
 
+def entrada(fid, nome, pasta=False):
+    href = f"https://drive.google.com/drive/folders/{fid}" if pasta else f"https://drive.google.com/file/d/{fid}/view?usp=drive_web"
+    return (f'<div class="flip-entry" id="entry-{fid}"><div class="flip-entry-info"><a href="{href}" target="_blank">'
+            f'<div class="flip-entry-visual"></div><div class="flip-entry-title">{nome}</div></a></div></div>')
+
+
+class TestDrive(unittest.TestCase):
+    """Pastas do Google Drive: a página pública da pasta, sem rede de verdade (a página é de mentira)."""
+    PAI = "https://drive.google.com/drive/folders/PAI?usp=sharing"
+    PAGINAS = {
+        "PAI": entrada("D1", "🔵ANO NOVO/BC. DIA 1", True) + entrada("BET", "🔵CONTEÚDO SOBRE AS BETS", True)
+               + entrada("SOLTO", "solto.mp4"),
+        "D1": entrada("F1", "clip-clip_01AAA.mp4") + entrada("F1b", "clip-clip_01AAA.mp4")     # subiram 2 vezes
+              + entrada("F2", "clip-clip_01BBB.mp4") + entrada("IMG", "foto.png"),
+        "BET": entrada("F9", "propaganda.mp4"),
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.b = Banco(self.tmp / "t.db")
+        self.addCleanup(self.b.fechar)
+        self.log, self.abertas = [], []
+
+    def pagina(self, pasta_id):
+        self.abertas.append(pasta_id)
+        if pasta_id not in self.PAGINAS:
+            raise OSError("HTTP Error 404")
+        return self.PAGINAS[pasta_id]
+
+    def test_filtro_escolhe_as_subpastas_e_o_mesmo_clipe_entra_uma_vez(self):
+        vids = buscar.listar_drive([self.PAI], "ano novo", self.b, self.log.append, self.pagina, HOJE)
+        self.assertEqual(sorted(v["titulo"] for v in vids), ["clip-clip_01AAA", "clip-clip_01BBB", "solto"])
+        self.assertNotIn("BET", self.abertas)
+        v = next(v for v in vids if v["titulo"] == "clip-clip_01BBB")
+        self.assertEqual((v["tipo"], v["url"], v["publicado"]),
+                         ("drive", "https://drive.google.com/file/d/F2/view", HOJE.isoformat()))
+
+    def test_sem_filtro_entra_em_todas_e_o_que_ja_esta_no_banco_fica_de_fora(self):
+        cfg = {**config.PADRAO, "preset": "z", "drive": [self.PAI]}
+        buscar.atualizar(cfg, self.b, HOJE, self.log.append, YtdlpFalso(), com_canais=False, pagina=self.pagina)
+        self.assertEqual(len(self.b.videos("novo", "z")), 4)
+        self.assertTrue(all(buscar.eh_novo(v, cfg, HOJE) for v in self.b.videos("novo", "z")))
+        self.assertEqual(buscar.listar_drive([self.PAI], "", self.b, self.log.append, self.pagina, HOJE), [])
+
+    def test_pasta_que_nao_abre_vira_aviso(self):
+        vids = buscar.listar_drive(["https://drive.google.com/drive/folders/NADA", "https://exemplo.com/x"], "",
+                                   self.b, self.log.append, self.pagina, HOJE)
+        self.assertEqual(vids, [])
+        self.assertTrue(any("NADA" in x for x in self.log) and any("não entendi" in x for x in self.log))
+
+    def test_baixar_drive_usa_o_que_ja_baixou(self):
+        chamadas = []
+
+        def rodar(args):
+            chamadas.append(args)
+            Path(args[args.index("-o") + 1].replace("%(ext)s", "mp4")).write_bytes(b"v")
+            return 0, "", ""
+
+        v = {"id": "drive-x", "url": "https://drive.google.com/file/d/X/view", "titulo": "x"}
+        a = buscar.baixar_drive(v, rodar, self.tmp / "drive")
+        self.assertEqual((Path(a).name, buscar.baixar_drive(v, rodar, self.tmp / "drive")), ("drive-x.mp4", a))
+        self.assertEqual(len(chamadas), 1)
+        with self.assertRaisesRegex(RuntimeError, "Drive"):
+            buscar.baixar_drive({**v, "id": "drive-y"}, lambda args: (1, "", "ERROR: 403"), self.tmp / "drive")
+
+
 if __name__ == "__main__":
     unittest.main()

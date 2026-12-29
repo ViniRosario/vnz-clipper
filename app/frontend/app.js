@@ -6,7 +6,7 @@ const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const REDES = { tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube" };
 const STATUS = { sent: "publicado", scheduled: "agendado", sending: "enviando", error: "erro", draft: "rascunho" };
 let ESTADO = {};
-const VERSAO = 6;   // igual ao VERSAO do main.py; diferente = o servidor aberto é de antes da tela (precisa reabrir)
+const VERSAO = 7;   // igual ao VERSAO do main.py; diferente = o servidor aberto é de antes da tela (precisa reabrir)
 
 async function api(metodo, url, corpo) {
   const r = await fetch(url, {
@@ -120,7 +120,70 @@ function atualizarContador() {
 
 // ------------------------------------------------------------------ INÍCIO
 let PENDENTES = [];
+// ------------------------------------------------------------------ INÍCIO › automático simples (lives e repost)
+let AUTO_S = null;
+function desenharAutoSimples(r) {
+  AUTO_S = r;
+  // preset ligado com o modo em manual não roda: aparece desligado (marcar liga o modo automático junto)
+  const ligado = (t) => r[t].ativo && r.modo === "automatico";
+  const ligados = ["lives", "repost"].filter(ligado);
+  $("#auto-situacao").textContent = ligados.length
+    ? `Rodando sozinho: ${ligados.map((t) => (t === "lives" ? "lives" : "repost")).join(" e ")}${r.agendado ? "" : " (falta o Agendador do Windows)"}`
+    : "Desligado";
+  $("#auto-avisos").innerHTML = (r.avisos || []).map((x) => `<p class="aviso-auto">${esc(x)}</p>`).join("");
+  for (const tipo of ["lives", "repost"]) {
+    const c = r[tipo], el = $(`.auto-cartao[data-tipo="${tipo}"]`);
+    el.classList.toggle("ligado", ligado(tipo));
+    $(".ligar", el).checked = ligado(tipo);
+    $(".canais", el).innerHTML = c.canais.length
+      ? c.canais.map((u, i) => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\/(www\.)?/, ""))}</a>
+          <button class="mini tirar" data-i="${i}" title="parar de vigiar">✕</button></li>`).join("")
+      : `<li class="vazio">Nenhum canal ainda.</li>`;
+    if (tipo === "repost") {
+      $(".marca", el).value = c.marca || "";
+      $(".nome-canal", el).value = c.nome_canal || "";
+    }
+  }
+}
+
+async function carregarAutoSimples() {
+  try { desenharAutoSimples(await api("GET", "/api/auto-simples")); } catch (e) { $("#auto-situacao").textContent = e.message; }
+}
+
+async function mudarAutoSimples(tipo, mudanca, ok) {
+  try {
+    desenharAutoSimples(await api("PUT", `/api/auto-simples/${tipo}`, mudanca));
+    if (ok) aviso(ok);
+    carregarEstado().then(() => carregarInicio());
+  } catch (e) { aviso(e.message, true); carregarAutoSimples(); }
+}
+
+$("#auto-simples").addEventListener("change", (e) => {
+  if (!e.target.classList.contains("ligar")) return;
+  const tipo = e.target.closest(".auto-cartao").dataset.tipo;
+  mudarAutoSimples(tipo, { ativo: e.target.checked },
+    e.target.checked ? "Ligado: a próxima volta (a cada 30 min) já busca, monta e agenda." : "Desligado.");
+});
+$("#auto-simples").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const cartao = e.target.closest(".auto-cartao"), tipo = cartao.dataset.tipo;
+  if (e.target.classList.contains("add-canal")) {
+    const novo = $("input", e.target).value.trim();
+    if (!novo) return;
+    mudarAutoSimples(tipo, { canais: [...AUTO_S[tipo].canais, novo] }, "Canal adicionado.").then(() => ($("input", e.target).value = ""));
+  } else if (e.target.classList.contains("meu-arroba")) {
+    mudarAutoSimples(tipo, { marca: $(".marca", cartao).value, nome_canal: $(".nome-canal", cartao).value }, "Salvo.");
+  }
+});
+$("#auto-simples").addEventListener("click", (e) => {
+  const b = e.target.closest("button.tirar");
+  if (!b) return;
+  const tipo = b.closest(".auto-cartao").dataset.tipo;
+  mudarAutoSimples(tipo, { canais: AUTO_S[tipo].canais.filter((_, i) => i !== +b.dataset.i) });
+});
+
 async function carregarInicio({ cartoes = true } = {}) {
+  carregarAutoSimples();
   let a, ps;
   try { [a, ps] = await Promise.all([api("GET", "/api/automatico"), api("GET", "/api/presets")]); }
   catch (e) { $("#status-titulo").textContent = "Não consegui ler o estado"; $("#status-texto").textContent = e.message; return; }

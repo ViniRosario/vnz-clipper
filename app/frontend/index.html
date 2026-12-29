@@ -64,6 +64,30 @@
           <div id="resultados" class="grade-busca"></div>
         </div>
 
+        <div id="auto-simples" class="bloco auto-simples">
+          <div class="linha"><h3>Automático</h3><span class="espaco"></span><span id="auto-situacao" class="dica"></span></div>
+          <p class="dica">O app vigia os canais, faz os vídeos e posta sozinho nos horários de Configurar › Postagem, sem você aprovar.</p>
+          <div id="auto-avisos"></div>
+          <div class="auto-cartoes">
+            <div class="auto-cartao" data-tipo="lives">
+              <div class="linha"><b>✂ Cortar lives</b><span class="espaco"></span>
+                <label class="chave"><input type="checkbox" class="ligar"> <span>Ligado</span></label></div>
+              <p class="dica">Acha os melhores momentos das lives e vídeos longos dos canais abaixo.</p>
+              <ul class="canais"></ul>
+              <form class="linha add-canal"><input type="url" placeholder="Canal do YouTube ou da Twitch (https://www.youtube.com/@nome)"><button>Adicionar</button></form>
+            </div>
+            <div class="auto-cartao" data-tipo="repost">
+              <div class="linha"><b>↻ Repostar Shorts</b><span class="espaco"></span>
+                <label class="chave"><input type="checkbox" class="ligar"> <span>Ligado</span></label></div>
+              <p class="dica">Pega cada Short novo dos canais abaixo, põe o cabeçalho com o seu nome e @ e reposta.</p>
+              <ul class="canais"></ul>
+              <form class="linha add-canal"><input type="url" placeholder="Canal do YouTube (https://www.youtube.com/@nome)"><button>Adicionar</button></form>
+              <form class="linha meu-arroba"><label class="pequeno">Seu @ <input class="marca" placeholder="@seucanal"></label>
+                <label class="pequeno">Nome <input class="nome-canal" placeholder="Seu nome no cabeçalho"></label><button>Salvar</button></form>
+            </div>
+          </div>
+        </div>
+
         <div id="alertas" class="bloco alertas" hidden>
           <div class="linha"><h3>Alertas</h3><span class="espaco"></span><button id="alertas-vistos" class="mini">Já vi</button></div>
           <div id="lista-alertas"></div>
@@ -253,6 +277,7 @@
             <select name="layout"><option value="tweet">Tweet (fundo branco, vídeo num cartão)</option>
               <option value="classico">Clássico (câmera em cima, jogo embaixo)</option>
               <option value="tela_cheia">Tela cheia</option><option value="desfocado">Desfocado</option>
+              <option value="preto">Preto (vídeo de ponta a ponta, fundo preto)</option>
               <option value="template">Template (imagem sua de fundo)</option></select></label>
           <div class="linha">
             <label class="pequeno"><input type="checkbox" name="legenda"> Legenda palavra por palavra</label>

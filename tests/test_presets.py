@@ -75,6 +75,15 @@ class TestPresets(unittest.TestCase):
                 with self.assertRaisesRegex(config.ErroConfig, chave):
                     config.ler(self.config)
 
+    def test_drive_e_largura_da_marca_sao_conferidos(self):
+        for texto, chave in (("fontes:\n  drive: [https://youtube.com/x]\n", "drive"),
+                             ("estilo:\n  marca_dagua_largura: 5000\n", "marca_dagua_largura"),
+                             ("estilo:\n  marca_dagua_canto: meio\n", "marca_dagua_canto")):
+            with self.subTest(chave):
+                self.preset("a", texto)
+                with self.assertRaisesRegex(config.ErroConfig, chave):
+                    config.ler(self.config)
+
     def test_chave_errada_diz_em_que_secao(self):
         self.preset("a", "escolha:\n  cortes_por_dai: 2\n")
         with self.assertRaisesRegex(config.ErroConfig, "em escolha, não conheço cortes_por_dai"):
@@ -99,6 +108,11 @@ class TestPresets(unittest.TestCase):
         self.assertEqual(Path(c["template"]), (arq.parent / "fundos" / "f.png").resolve())
         self.assertEqual((c["marca_dagua"], c["capa"], c["layout"]), ("@eu", 2.5, "template"))
         self.assertEqual(presets.para_skill(c)["estilo"], "template")
+
+    def test_trocar_aguenta_arroba_e_outros_caracteres_do_yaml(self):
+        for valor in ("@vnzcortes7", "- traço", "!importante", "*estrela", "? pergunta", "'aspas"):
+            texto = presets.trocar("texto:\n  marca: \"\"   # seu @\n", {"marca": valor})
+            self.assertEqual(presets.conferir(texto, "t.yaml")["texto"]["marca"], valor)
 
     def test_valores_errados_dizem_qual_chave(self):
         for texto, chave in (("escolha:\n  nota_minima: alta\n", "nota_minima"),

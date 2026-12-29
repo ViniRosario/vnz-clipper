@@ -25,7 +25,7 @@ PADRAO = {
     "nome": "",
     "ativo": True,
     "tratamento": "longo",
-    "fontes": {"canais": [], "links": [], "pastas": []},
+    "fontes": {"canais": [], "links": [], "pastas": [], "drive": [], "drive_filtro": ""},
     "escolha": {"tema": "", "cortes_por_dia": 3, "novos_por_dia": 2, "nota_minima": 85, "max_por_video": 2,
                 "dias_novo": 7, "videos_por_rodada": 4, "acervo_abrir": 15, "picos_por_live": 12,
                 "duracao_min": 3, "duracao_max": 90, "altura_min": 360},
@@ -33,7 +33,8 @@ PADRAO = {
               "hashtags_base": "", "credito": "🎥 Créditos: {canal} — {link}", "rodape": "", "vocabulario": ""},
     "estilo": {"layout": "tweet", "template": "", "logo": "", "versao_ig": False, "legenda": True,
                "titulo_na_tela": True, "cortar_silencio": True, "normalizar_audio": True, "marca_dagua": "",
-               "desfocar_overlay": True, "capa": "auto"},
+               "marca_dagua_largura": 220, "marca_dagua_canto": "cima_direita", "desfocar_overlay": True,
+               "capa": "auto"},
     "publicacao": {"auto_publish": True, "contas": {}, "cadencia": {}},
 }
 SECAO = {folha: secao for secao, d in PADRAO.items() if isinstance(d, dict) for folha in d}
@@ -41,7 +42,8 @@ LIMITES = {"cortes_por_dia": (1, 10), "novos_por_dia": (0, 10), "nota_minima": (
            "dias_novo": (1, 60), "videos_por_rodada": (1, 20), "acervo_abrir": (0, 200), "picos_por_live": (3, 40),
            "duracao_min": (1, 600), "duracao_max": (2, 600), "altura_min": (0, 2160)}
 TRATAMENTOS = ("longo", "curto")
-LAYOUTS = ("tweet", "classico", "tela_cheia", "desfocado", "template")
+LAYOUTS = ("tweet", "classico", "tela_cheia", "desfocado", "template", "preto")
+CANTOS = ("cima_direita", "video_baixo_esquerda")       # onde vai a imagem da marca d'água
 IMAGENS = (".png", ".jpg", ".jpeg", ".webp")
 CAMINHOS = ("template", "logo", "marca_dagua")
 CADENCIA = {"redes": "redes", "horarios": "horarios_postagem", "posts_por_dia": "posts_por_dia",
@@ -115,6 +117,14 @@ def conferir(texto: str, nome_arquivo: str) -> dict:
         if not isinstance(lista, list) or not all(isinstance(x, str) and x.startswith("http") for x in lista):
             raise config.ErroConfig(f"{nome_arquivo}: {k} precisa ser uma lista de links (https://...)")
         p["fontes"][k] = [x.strip() for x in lista]
+    drive = p["fontes"]["drive"] or []
+    if not isinstance(drive, list) or not all(isinstance(x, str) and "drive.google.com" in x for x in drive):
+        raise config.ErroConfig(f"{nome_arquivo}: drive precisa ser uma lista de links de pasta do Google Drive "
+                                f"(https://drive.google.com/drive/folders/...)")
+    p["fontes"]["drive"] = [x.strip() for x in drive]
+    if isinstance(p["fontes"]["drive_filtro"], (dict, list, bool)):
+        raise config.ErroConfig(f"{nome_arquivo}: drive_filtro precisa ser um texto (ex.: \"ANO NOVO, DIA\")")
+    p["fontes"]["drive_filtro"] = str(p["fontes"]["drive_filtro"] or "").strip()
     pastas = p["fontes"]["pastas"] or []
     if not isinstance(pastas, list) or not all(isinstance(x, str) and x.strip() for x in pastas):
         raise config.ErroConfig(f"{nome_arquivo}: pastas precisa ser uma lista de caminhos de pasta")
@@ -136,11 +146,18 @@ def conferir(texto: str, nome_arquivo: str) -> dict:
         if isinstance(PADRAO["estilo"][k], bool):
             if not isinstance(v, bool):
                 raise config.ErroConfig(f"{nome_arquivo}: {k} precisa ser on ou off (está {v!r})")
+        elif k == "marca_dagua_largura":
+            if isinstance(v, bool) or not isinstance(v, int) or not 60 <= v <= 1080:
+                raise config.ErroConfig(f"{nome_arquivo}: marca_dagua_largura precisa ser um número inteiro de 60 "
+                                        f"a 1080 (está {v!r})")
         elif k != "capa":
             es[k] = str(v if v is not None else "").strip()
     if es["layout"] not in LAYOUTS:
         raise config.ErroConfig(f"{nome_arquivo}: layout precisa ser um destes: {', '.join(LAYOUTS)} "
                                 f"(está {es['layout']!r})")
+    if es["marca_dagua_canto"] not in CANTOS:
+        raise config.ErroConfig(f"{nome_arquivo}: marca_dagua_canto precisa ser {' ou '.join(CANTOS)} "
+                                f"(está {es['marca_dagua_canto']!r})")
     if es["layout"] == "template" and not es["template"]:
         raise config.ErroConfig(f"{nome_arquivo}: o layout template precisa da imagem de fundo em template")
     for k in ("template", "logo"):
@@ -225,6 +242,7 @@ PARA_SKILL = {"nome_canal": "nome_canal", "marca": "marca", "idioma": "idioma", 
               "layout": "estilo", "template": "template", "logo": "logo", "versao_ig": "versao_ig",
               "legenda": "legenda", "titulo_na_tela": "titulo_na_tela", "cortar_silencio": "cortar_silencio",
               "normalizar_audio": "normalizar_audio", "marca_dagua": "marca_dagua",
+              "marca_dagua_largura": "marca_dagua_largura", "marca_dagua_canto": "marca_dagua_canto",
               "desfocar_overlay": "desfocar_overlay", "capa": "capa"}
 
 
@@ -263,7 +281,9 @@ def _escrever_valor(valor) -> str:
         return "[" + ", ".join(valor) + "]"
     if isinstance(valor, str) and "\n" in valor:
         return json.dumps(valor, ensure_ascii=False)      # o YAML lê string JSON com \n normalmente
-    if isinstance(valor, str) and (valor == "" or re.search(r"[:#,\[\]{}]|^\s|\s$", valor)):
+    # entre aspas: vazio, o que o YAML leria como outra coisa (": ", " #", listas) e o que começa com um caractere
+    # especial do YAML (o "@" do @seucanal quebrava o arquivo)
+    if isinstance(valor, str) and (valor == "" or re.search(r"[:#,\[\]{}]|^[\s@`!&*|>%'\"?-]|\s$", valor)):
         return '"' + valor.replace("\\", "\\\\").replace('"', '\\"') + '"'
     return str(valor)
 

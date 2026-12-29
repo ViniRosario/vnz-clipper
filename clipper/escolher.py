@@ -19,7 +19,8 @@ sys.path.insert(0, str(RAIZ / "app" / "backend"))
 from escolha_ia import ErroClaude, escolher_momentos  # noqa: E402
 
 DUR_CORTE = (8, 180)                                # segundos: os mesmos limites do `vnz fazer`
-PEDIR = {"live": 5, "video": 3, "clipe": 1, "link": 3, "arquivo": 3, "short": 1}   # quantos momentos de cada tipo
+PEDIR = {"live": 5, "video": 3, "clipe": 1, "link": 3, "arquivo": 3, "short": 1,
+         "drive": 1}                                # quantos momentos de cada tipo
 NAO_SERVE = 3                                       # código do `vnz curto` pra vídeo fora da duração ou resolução
 PROGRESSO = re.compile(r"^frame=|speed=|transcrevendo… \d+%")
 TRABALHO = Path.home() / "vnz-cortes" / "trabalho"
@@ -66,16 +67,20 @@ def processador(cfg: dict, banco: Banco, pasta_cortes: Path, log) -> Processar:
 
     def processar(v: dict) -> tuple[str, list[dict]]:
         preset = str(presets.gravar_para_skill(cfg))
+        fonte = v["url"]
+        if v["tipo"] == "drive":            # a skill lê o arquivo baixado como se fosse de uma pasta do PC
+            log(f"baixando do Drive: {v['titulo']}")
+            fonte = buscar.baixar_drive(v)
         if buscar.eh_curto(cfg):
             try:
-                saida = rodar_skill(saida_no_log(log), "curto", v["url"], "--preset", preset)
+                saida = rodar_skill(saida_no_log(log), "curto", fonte, "--preset", preset)
             except ErroSkill as e:
                 motivo = re.search(r"NÃO SERVE: (.+)", e.saida or "")
                 if e.codigo == NAO_SERVE and motivo:
                     raise NaoServe(motivo.group(1).strip()) from e
                 raise
         else:
-            saida = rodar_skill(saida_no_log(log), "preparar", v["url"], "--picos", str(cfg["picos_por_live"]),
+            saida = rodar_skill(saida_no_log(log), "preparar", fonte, "--picos", str(cfg["picos_por_live"]),
                                 "--preset", preset)
         m = re.search(r"trabalho[\\/]([^\\/\r\n]+)[\\/]candidatos\.txt", saida)
         if not m:
@@ -86,6 +91,8 @@ def processador(cfg: dict, banco: Banco, pasta_cortes: Path, log) -> Processar:
         limpar(pasta, "audio.*", "chat.*")          # uma live de 10 h ocupa mais de 600 MB
         if not momentos:
             limpar(pasta, "video.*")                # curto sem nota: o vídeo baixado não vai servir pra nada
+            if fonte != v["url"]:
+                Path(fonte).unlink(missing_ok=True)     # do Drive e sem momento bom: não guarda à toa
         return pasta.name, momentos
 
     return processar

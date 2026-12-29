@@ -212,6 +212,50 @@ class TestApp(unittest.TestCase):
         self.assertIn("tem 1093s", tarefas[0].erro)
         self.assertIn("Cortar live", tarefas[0].erro)
 
+    # ---- Início › Automático (lives e repost)
+    def test_automatico_simples_cria_o_preset_e_valida_o_canal(self):
+        r = main.ver_auto_simples()
+        self.assertEqual((r["lives"]["arquivo"], r["repost"]["arquivo"]), ("", ""))
+        with self.assertRaises(main.HTTPException):
+            main.mudar_auto_simples("repost", main.AutoSimples(canais=["https://www.twitch.tv/alguem"]))
+        r = main.mudar_auto_simples("repost", main.AutoSimples(canais=["https://www.youtube.com/@memes/shorts/"]))
+        self.assertEqual(r["repost"]["canais"], ["https://www.youtube.com/@memes"])
+        p = main.presets.ler(main.painel.arquivo_preset(r["repost"]["arquivo"]))
+        self.assertEqual((p["tratamento"], p["estilo"]["layout"], p["ativo"]), ("curto", "tweet", False))
+        r = main.mudar_auto_simples("lives", main.AutoSimples(canais=["https://www.twitch.tv/coringa"]))
+        self.assertEqual(main.presets.ler(main.painel.arquivo_preset(r["lives"]["arquivo"]))["tratamento"], "longo")
+
+    def test_ligar_o_repost_pede_canal_e_arroba_e_poe_o_arroba(self):
+        with self.assertRaises(main.HTTPException):         # sem canal
+            main.mudar_auto_simples("repost", main.AutoSimples(ativo=True))
+        main.mudar_auto_simples("repost", main.AutoSimples(canais=["https://www.youtube.com/@memes"]))
+        with self.assertRaises(main.HTTPException):         # sem @
+            main.mudar_auto_simples("repost", main.AutoSimples(ativo=True))
+        main.mudar_auto_simples("repost", main.AutoSimples(marca="vnzcortes7"))
+        r = main.mudar_auto_simples("repost", main.AutoSimples(ativo=True))
+        self.assertEqual(r["repost"]["marca"], "@vnzcortes7")
+        self.assertTrue(r["repost"]["auto_publish"])        # ligado aqui = posta sozinho
+
+    def test_ligar_poe_no_automatico_e_no_agendador_e_desligar_tudo_volta_pro_manual(self):
+        agendou = []
+        with mock.patch.object(main, "_agendamento", lambda: {"agendado_as": "", "agendado_cada": 0}), \
+                mock.patch.object(main, "_agendar_windows", lambda: agendou.append(1)):
+            main.mudar_auto_simples("lives", main.AutoSimples(canais=["https://www.youtube.com/@LOUDCoringa"]))
+            r = main.mudar_auto_simples("lives", main.AutoSimples(ativo=True))
+            self.assertEqual(r["modo"], "automatico")
+            self.assertEqual(agendou, [1])
+            self.assertTrue(r["lives"]["auto_publish"])
+            r = main.mudar_auto_simples("lives", main.AutoSimples(ativo=False))
+        self.assertEqual(r["modo"], "manual")
+        self.assertFalse(r["lives"]["ativo"])
+
+    def test_no_manual_ligar_um_cartao_nao_liga_o_outro_junto(self):
+        main.mudar_auto_simples("repost", main.AutoSimples(canais=["https://www.youtube.com/@memes"], marca="@eu"))
+        main.mudar_preset(main.ver_auto_simples()["repost"]["arquivo"], main.ChavesPreset(ativo=True))  # ligado, modo manual
+        main.mudar_auto_simples("lives", main.AutoSimples(canais=["https://www.twitch.tv/coringa"]))
+        r = main.mudar_auto_simples("lives", main.AutoSimples(ativo=True))
+        self.assertEqual((r["modo"], r["lives"]["ativo"], r["repost"]["ativo"]), ("automatico", True, False))
+
     def test_consertar_grava_o_erro_com_o_log_e_abre_o_claude(self):
         t = main.Tarefa("novo", "https://y/watch?v=x")
         t.etapa = "baixando o meme"

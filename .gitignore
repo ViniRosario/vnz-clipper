@@ -29,4 +29,5 @@ dist/
 
 # presets pessoais (os exemplos vão pro repo)
 presets/*.yaml
+presets/marcas/
 config.yaml.*

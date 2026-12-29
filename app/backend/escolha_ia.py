@@ -2,6 +2,7 @@
 o preparar deixa na pasta de trabalho)."""
 from __future__ import annotations
 
+import base64
 import csv
 import json
 import os
@@ -114,6 +115,39 @@ def _json_da_resposta(texto: str):
     return json.loads(t)
 
 
+def _imagens(pasta_trabalho: Path) -> list[Path]:
+    """Os quadros que o `vnz curto` tirou do vídeo (q1.jpg, q2.jpg…), em ordem."""
+    return sorted((pasta_trabalho / "quadros").glob("q*.jpg"), key=lambda q: int(re.sub(r"\D", "", q.stem) or 0))
+
+
+def _perguntar(claude: str, instrucao: str, contexto: str, pasta_trabalho: Path, imagens: list[Path]):
+    """Roda o claude -p sem ferramentas. Com imagens, a mensagem vai em stream-json com os quadros dentro dela
+    (continua sem ferramentas: o Claude vê as imagens sem poder abrir arquivo nenhum). Devolve (código, texto, erro)."""
+    base = [claude, "-p", "--tools", "", "--strict-mcp-config"]
+    kw = dict(text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=900, cwd=str(pasta_trabalho),
+              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if not imagens:
+        r = subprocess.run(base[:2] + [instrucao, "--output-format", "text"] + base[2:], input=contexto, **kw)
+        return r.returncode, r.stdout, r.stderr
+    conteudo = [{"type": "text", "text": f"{instrucao}\n\n{contexto}"}] + [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                     "data": base64.b64encode(q.read_bytes()).decode()}} for q in imagens]
+    msg = {"type": "user", "message": {"role": "user", "content": conteudo}}
+    r = subprocess.run(base + ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
+                       input=json.dumps(msg) + "\n", **kw)
+    texto = ""
+    for linha in r.stdout.splitlines():
+        try:
+            d = json.loads(linha)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("type") == "result":
+            texto = d.get("result") or ""
+            if d.get("is_error"):
+                return 1, "", texto or r.stderr
+    return r.returncode, texto, r.stderr
+
+
 def escolher_momentos(pasta_trabalho: Path, quantos: int, pasta_cortes: Path, log=print,
                       usados: list[str] = (), nota_minima: int | None = None) -> list[dict]:
     """usados: títulos já escolhidos que ainda não estão no historico.csv (fila do modo automático)."""
@@ -163,17 +197,16 @@ def escolher_momentos(pasta_trabalho: Path, quantos: int, pasta_cortes: Path, lo
         )
     log(f"pedindo {pedido} momento(s) ao Claude…")
     # sem ferramentas nem conectores: os candidatos trazem comentários de estranhos, e a resposta vira legenda pública
-    r = subprocess.run([claude, "-p", instrucao, "--output-format", "text", "--tools", "", "--strict-mcp-config"],
-                       input=contexto, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=900,
-                       cwd=str(pasta_trabalho), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if r.returncode != 0:
-        msg = (r.stderr or r.stdout or "").strip().splitlines()[-1:] or ["erro desconhecido"]
+    imagens = _imagens(pasta_trabalho) if info.get("curto") else []
+    codigo, saida, erro = _perguntar(claude, instrucao, contexto, pasta_trabalho, imagens)
+    if codigo != 0:
+        msg = (erro or saida or "").strip().splitlines()[-1:] or ["erro desconhecido"]
         if "login" in msg[0].lower() or "auth" in msg[0].lower():
             raise ErroClaude("O Claude Code precisa de login: abra um terminal, rode 'claude' e entre na conta.")
         if "too long" in msg[0].lower():
             raise RuntimeError("a transcrição desse vídeo não coube no pedido ao Claude")
         raise ErroClaude(f"Claude Code falhou: {msg[0]}")
-    momentos = _json_da_resposta(r.stdout)
+    momentos = _json_da_resposta(saida)
     if info.get("curto"):                       # o trecho é o vídeo inteiro, diga o Claude o que disser
         momentos = [{**m, "inicio": "00:00:00", "fim": fim} for m in momentos[:1] if isinstance(m, dict)]
     momentos = [m for m in momentos if isinstance(m, dict) and m.get("inicio") and m.get("fim") and m.get("titulo")]

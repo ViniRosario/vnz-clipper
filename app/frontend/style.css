@@ -253,3 +253,15 @@ fieldset .interruptor { font-weight: 500; }
 .ritmo-rede .num { font-size: 26px; font-weight: 700; line-height: 1; }
 .ritmo-rede small { display: block; opacity: .6; font-size: 11px; }
 .ritmo-rede p { grid-column: 1 / -1; margin: 0; }
+
+/* Início › Automático: lives e repost */
+.auto-cartoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 10px; }
+.auto-cartao { border: 1px solid var(--borda); border-radius: 10px; padding: 12px; display: grid; gap: 8px; }
+.auto-cartao.ligado { border-color: #2f7d4a; }
+.auto-cartao .canais { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.auto-cartao .canais li { display: flex; align-items: center; gap: 8px; }
+.auto-cartao .canais li a { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; }
+.auto-cartao .canais li.vazio { opacity: .6; font-size: 13px; }
+.auto-cartao form.linha input[type=url] { flex: 1; }
+.auto-cartao .meu-arroba { flex-wrap: wrap; }
+.auto-cartao .chave { display: flex; align-items: center; gap: 6px; cursor: pointer; }

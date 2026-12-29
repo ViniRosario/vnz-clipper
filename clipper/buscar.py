@@ -1,7 +1,7 @@
 """BUSCAR: lista os vídeos das fontes do preset, guarda no banco e diz quais são os novos e os melhores do acervo.
 
-Fontes: canais (YouTube e clipes da Twitch), links soltos e pastas do PC. Os links e os arquivos das pastas sempre
-contam como "novo" (você pôs lá de propósito). Tudo pelo yt-dlp, sem chave de API e sem baixar vídeo. A lista traz as
+Fontes: canais (YouTube e clipes da Twitch), links soltos, pastas do PC e pastas do Google Drive. Links, arquivos e
+vídeos do Drive sempre contam como "novo" (alguém pôs lá de propósito). Tudo pelo yt-dlp, sem chave de API e sem baixar vídeo. A lista traz as
 views de todos; likes, comentários e heatmap só abrindo cada um (~5 s), então a cada rodada abre mais alguns dos mais
 vistos e guarda. Arquivo de pasta é reconhecido pelo conteúdo (hash): o mesmo vídeo em duas pastas entra uma vez.
 """
@@ -14,6 +14,8 @@ import re
 import shutil
 import subprocess
 import time
+import urllib.request
+from html import unescape
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
@@ -22,9 +24,9 @@ from .banco import Banco, id_da_url, na_vez
 
 AMBIENTE = Path.home() / "vnz-cortes" / "ambiente" / "Scripts"      # o yt-dlp da skill
 CAMPOS = "%(.{id,title,view_count,duration,timestamp,live_status,url})j"
-DUR_MIN = {"live": 180, "video": 180, "clipe": 15, "link": 60, "arquivo": 60, "short": 1}
+DUR_MIN = {"live": 180, "video": 180, "clipe": 15, "link": 60, "arquivo": 60, "short": 1, "drive": 0}
 EXTENSOES = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
-SEMPRE_NOVO = ("link", "arquivo")           # você pôs lá de propósito: não importa a data
+SEMPRE_NOVO = ("link", "arquivo", "drive")  # alguém pôs lá de propósito: não importa a data
 COPIANDO_S = 60                             # arquivo mexido há menos que isso ainda pode estar sendo copiado
 CLIPES = 300                                # quantos clipes da Twitch listar (os mais vistos)
 FORA = re.compile(r"videoclipe|clipe oficial|official (music )?video|trailer|teaser", re.I)     # música e propaganda
@@ -34,6 +36,11 @@ TEMPORARIO = re.compile(r"not a bot|HTTP Error 429|too many requests|rate.limit|
                         r"getaddrinfo|timed out|connection (reset|aborted|refused)", re.I)
 
 Ytdlp = Callable[[list], tuple]             # recebe os argumentos, devolve (código, saída, erro)
+Pagina = Callable[[str], str]               # recebe o id da pasta do Drive, devolve o HTML da página pública dela
+DRIVE_ITEM = re.compile(r'href="https://drive\.google\.com/(file/d|drive/folders)/([\w-]+)[^"]*".*?'
+                        r'class="flip-entry-title">([^<]*)<', re.S)
+DRIVE_PASTA = re.compile(r"/folders/([\w-]+)|[?&]id=([\w-]+)")
+DRIVE_LOCAL = Path.home() / "vnz-cortes" / "material" / "drive"     # vídeos do Drive baixados (só os da vez)
 
 
 def ytdlp(args: list) -> tuple[int, str, str]:
@@ -125,6 +132,79 @@ def listar_pastas(pastas: list[str], banco: Banco, log, duracao=None, cfg: dict 
     return [v for v in out.values() if cabe(v["duracao"], "arquivo", cfg)]
 
 
+def pagina_drive(pasta_id: str) -> str:
+    """A página pública da pasta (a mesma do "incorporar"): lista arquivos e subpastas sem chave de API."""
+    req = urllib.request.Request(f"https://drive.google.com/embeddedfolderview?id={pasta_id}",
+                                 headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read().decode("utf-8", errors="replace")
+
+
+def _id_drive(nome: str) -> str:
+    """Pelo nome do arquivo, não pelo id do Drive: o mesmo clipe subido duas vezes entra uma vez só."""
+    return "drive-" + re.sub(r"[^\w-]+", "-", Path(nome).stem.lower()).strip("-")[:80]
+
+
+def listar_drive(links: list[str], filtro: str, banco: Banco, log, pagina: Pagina | None = None,
+                 hoje: date | None = None) -> list[dict]:
+    """Vídeos novos das pastas do Drive. Subpasta só entra se o nome tiver uma palavra do filtro (vazio = todas);
+    dentro de uma subpasta que entrou, entra tudo."""
+    pagina = pagina or pagina_drive
+    termos = [x.strip().lower() for x in (filtro or "").split(",") if x.strip()]
+    hoje_txt = (hoje or date.today()).isoformat()
+    out: dict[str, dict] = {}
+    vistas: set[str] = set()
+
+    def abrir(pasta_id: str, filtrar: bool) -> None:
+        if pasta_id in vistas:
+            return
+        vistas.add(pasta_id)
+        try:
+            html = pagina(pasta_id)
+        except Exception as e:          # noqa: BLE001 - rede ou pasta fechada: as outras seguem
+            log(f"não consegui abrir a pasta do Drive {pasta_id}: {e}")
+            return
+        itens = DRIVE_ITEM.findall(html)
+        if not itens and "flip-entry" not in html:
+            log(f"a pasta do Drive {pasta_id} não abriu: ela precisa estar como \"qualquer pessoa com o link\"")
+        for tipo, fid, nome in itens:
+            nome = unescape(nome).strip()
+            if tipo == "drive/folders":
+                if not filtrar or not termos or any(x in nome.lower() for x in termos):
+                    abrir(fid, False)
+                continue
+            if Path(nome).suffix.lower() not in EXTENSOES:
+                continue
+            vid = _id_drive(nome)
+            if vid in out or banco.video(vid):
+                continue
+            out[vid] = {"id": vid, "tipo": "drive", "url": f"https://drive.google.com/file/d/{fid}/view",
+                        "titulo": Path(nome).stem, "views": 0, "duracao": 0, "publicado": hoje_txt}
+
+    for link in links:
+        m = DRIVE_PASTA.search(link)
+        if not m:
+            log(f"não entendi o link do Drive {link}: use o link da pasta (drive.google.com/drive/folders/...)")
+            continue
+        abrir(m.group(1) or m.group(2), True)
+    return list(out.values())
+
+
+def baixar_drive(v: dict, rodar: Ytdlp | None = None, destino: Path | None = None) -> str:
+    """Baixa o vídeo do Drive inteiro (um clipe tem dezenas de MB) e devolve o caminho: a skill trata como arquivo
+    do PC. Já baixado: usa o que está lá."""
+    destino = Path(destino or DRIVE_LOCAL)
+    destino.mkdir(parents=True, exist_ok=True)
+    pronto = [x for x in destino.glob(f"{v['id']}.*") if x.suffix.lower() in EXTENSOES]
+    if pronto:
+        return str(pronto[0])
+    codigo, _, erro = (rodar or ytdlp)(["--no-playlist", "-o", str(destino / f"{v['id']}.%(ext)s"), v["url"]])
+    pronto = [x for x in destino.glob(f"{v['id']}.*") if x.suffix.lower() in EXTENSOES]
+    if codigo or not pronto:
+        raise RuntimeError(f"não consegui baixar do Drive {v['titulo']}: {_erro(erro)}")
+    return str(pronto[0])
+
+
 def listar_links(links: list[str], banco: Banco, log, rodar: Ytdlp, cfg: dict | None = None) -> list[dict]:
     """Links soltos que ainda não estão no banco (cada um é aberto uma vez só, pra saber título e duração)."""
     out = []
@@ -196,15 +276,16 @@ def _abrir(banco: Banco, v: dict, log, rodar: Ytdlp) -> bool:
 
 
 def atualizar(cfg: dict, banco: Banco, hoje: date, log=print, rodar: Ytdlp = ytdlp,
-              duracao=None, com_canais: bool = True) -> None:
+              duracao=None, com_canais: bool = True, pagina: Pagina | None = None) -> None:
     """com_canais=False (volta do worker fora da hora dos canais): só links e pastas, sem listar nem abrir vídeos
     dos canais (é o que demora e o que faz o YouTube limitar)."""
     preset = cfg.get("preset") or ""
     videos = listar(cfg["canais"], log, rodar, cfg) if cfg.get("canais") and com_canais else []
     soltos = (listar_links(cfg.get("links") or [], banco, log, rodar, cfg)
-              + listar_pastas(cfg.get("pastas") or [], banco, log, duracao, cfg))
-    if not videos and not soltos and not cfg.get("links") and not cfg.get("pastas") and not cfg.get("canais"):
-        log("esse preset não tem nenhuma fonte (canais, links ou pastas)")
+              + listar_pastas(cfg.get("pastas") or [], banco, log, duracao, cfg)
+              + listar_drive(cfg.get("drive") or [], cfg.get("drive_filtro") or "", banco, log, pagina, hoje))
+    if not videos and not soltos and not any(cfg.get(k) for k in ("links", "pastas", "canais", "drive")):
+        log("esse preset não tem nenhuma fonte (canais, links, pastas ou drive)")
     banco.salvar_lista(videos + soltos, preset)
     if not com_canais:
         log("canais: fora da hora (só a cada buscar_cada_h)" + (f"; {len(soltos)} link(s)/arquivo(s) novo(s)"

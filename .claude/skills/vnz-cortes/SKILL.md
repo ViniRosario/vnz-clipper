@@ -116,7 +116,9 @@ Use `tipo` sempre com um dos `tipos` do preset (o `relatorio` agrupa por ele). S
   cartão de cantos arredondados (câmera em cima, conteúdo embaixo, @ no topo do conteúdo, barra amarela de
   progresso). O `narrar` (curiosidades) continua tela cheia.
 - O layout vem do preset (`estilo.layout`): `tweet`, `classico` (câmera em cima, jogo embaixo), `tela_cheia`,
-  `desfocado` (o vídeo inteiro sobre ele mesmo desfocado) ou `template` (o vídeo inteiro sobre uma imagem).
+  `desfocado` (o vídeo inteiro sobre ele mesmo desfocado), `template` (o vídeo inteiro sobre uma imagem) ou `preto`
+  (de ponta a ponta, laterais cortadas até 4:3, no fundo preto). `marca_dagua_canto: video_baixo_esquerda` põe a
+  imagem da marca d'água no canto de baixo à esquerda do vídeo (desfocado, template e preto).
   `fazer NOME --estilo X` vale mais que o preset. Só o `tweet` faz também o `_ig.mp4`; os outros vão pras 3 redes.
 - O preset também liga e desliga legenda, título na tela, corte seco (`cortar_silencio`), volume normalizado e a
   marca d'água (texto ou imagem no canto). A capa sai sozinha (`capa: auto` = o quadro mais nítido do começo) e

@@ -33,7 +33,8 @@ def listar_presets(onde: Path | None = None) -> list[dict]:
         out.append({**item, "nome": p["nome"], "ativo": p["ativo"], "tratamento": p["tratamento"],
                     "auto_publish": p["publicacao"]["auto_publish"], "cortes_por_dia": p["escolha"]["cortes_por_dia"],
                     "layout": p["estilo"]["layout"], "contas": p["publicacao"]["contas"],
-                    "fontes": {"canais": len(f["canais"]), "links": len(f["links"]), "pastas": len(f["pastas"])}})
+                    "fontes": {"canais": len(f["canais"]), "links": len(f["links"]), "pastas": len(f["pastas"]),
+                               "drive": len(f["drive"])}})
     return out
 
 

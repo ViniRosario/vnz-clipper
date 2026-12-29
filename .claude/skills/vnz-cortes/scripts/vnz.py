@@ -81,7 +81,7 @@ def cfg():
               "idioma": "pt", "canais": CANAIS_PADRAO, "hashtags_padrao": "",
               "versao_ig": False, "desfocar_overlay": True, "template": "", "logo": "", "legenda": True,
               "titulo_na_tela": True, "cortar_silencio": True, "normalizar_audio": True, "marca_dagua": "",
-              "capa": "auto",
+              "marca_dagua_largura": 220, "marca_dagua_canto": "cima_direita", "capa": "auto",
               "comentarios_tela": False, "congela": False,   # o Vini pediu pra tirar os dois em 22/12/2026
               "modelo_legenda": "large-v3-turbo",   # só a legenda dos cortes; a live inteira usa o modelo_whisper
               "vocabulario": "", "credito": "🎥 Créditos: {canal} — {link}", "rodape": ""}
@@ -730,6 +730,28 @@ def checar_curto(dur, sonda, c):
     return ""
 
 
+QUADROS = "quadros"                  # imagens do vídeo curto que vão pro Claude junto com a fala
+
+
+def tirar_quadros(video, dur, pasta, n=4):
+    """n quadros espalhados pelo vídeo (q1.jpg…), 640 px de largura, pro Claude ver o que acontece num clipe sem
+    fala. Devolve os segundos de cada um (vazio se o ffmpeg não conseguiu)."""
+    pasta = Path(pasta)
+    pasta.mkdir(parents=True, exist_ok=True)
+    tempos = []
+    for i in range(n):
+        t = dur * (i + 0.5) / n
+        arq = pasta / f"q{i + 1}.jpg"
+        try:
+            rodar(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
+                   "-vf", "scale=640:-2", "-q:v", "4", str(arq)])
+        except subprocess.CalledProcessError:
+            continue
+        if arq.exists():
+            tempos.append(t)
+    return tempos
+
+
 def curto(a):
     """Tratamento curto (memes, clipes): o vídeo vai inteiro. Baixa (ou usa o arquivo do PC), confere duração,
     resolução e imagem, transcreve tudo e deixa o candidatos.txt pro título e o post. Não acha momento nenhum."""
@@ -769,11 +791,15 @@ def curto(a):
         trans.write_text(json.dumps(whisper(video, a.idioma or c["idioma"]), ensure_ascii=False), encoding="utf-8")
     palavras = [tuple(x) for x in json.loads(trans.read_text(encoding="utf-8"))] if trans.exists() else []
     fala = "\n".join(f"[{hms(s)}] {txt}" for s, _, txt in frases(palavras)) or "(sem fala: só imagem e som)"
+    tempos = tirar_quadros(video, dur, pasta / QUADROS)
+    quadros = (f"QUADROS: {len(tempos)} imagens do vídeo vão junto, nesta ordem: "
+               f"{', '.join(hms(x) for x in tempos)}. Use pra saber o que aparece (quem, onde, o que acontece).\n\n"
+               if tempos else "")
     (pasta / "candidatos.txt").write_text(
         f"VÍDEO CURTO: vai INTEIRO, sem cortar nada (00:00:00 até {hms(dur)}, {dur:.1f}s).\n"
         f"Título original: {info.get('title') or '-'}\nCanal: {dono}\n"
         f"Imagem: {sonda['largura']}x{sonda['altura']}{'' if sonda['tem_audio'] else ', sem áudio'}\n\n"
-        f"FALA:\n{fala}\n", encoding="utf-8")
+        f"{quadros}FALA:\n{fala}\n", encoding="utf-8")
     print(f"\nPRONTO PRA ESCOLHER\nLeia: {pasta / 'candidatos.txt'}\nEscreva: {pasta / 'momentos.json'}", flush=True)
 
 
@@ -1278,7 +1304,41 @@ def filtro_template(W, H, rosto, entrada="[0:v]", saida="[base]"):
         *posicoes(y0, vh)
 
 
-LAYOUTS = {"tela_cheia": filtro_tela_cheia, "desfocado": filtro_desfocado, "template": filtro_template}
+def caixa_preto(W, H):
+    """Largura, altura e topo do vídeo no layout preto: de ponta a ponta, cortando as laterais até no máximo 4:3."""
+    cw = min(W, H * 4 / 3)
+    return _par(cw), _par(L * H / cw), _pos((A - L * H / cw) / 2)
+
+
+def filtro_preto(W, H, rosto, entrada="[0:v]", saida="[base]"):
+    """O vídeo de ponta a ponta (laterais cortadas até 4:3, que enche mais a tela) no meio de um fundo preto."""
+    cw, vh, y0 = caixa_preto(W, H)
+    return (f"{entrada}crop={cw}:{_par(H)}:(iw-{cw})/2:0,scale={L}:{vh},setsar=1,"
+            f"pad={L}:{A}:0:{y0}:black{saida}"), *posicoes(y0, vh)
+
+
+def retangulo_video(estilo, W, H):
+    """(x, y, largura, altura) do vídeo na tela final, nos layouts em que ele fica numa caixa; None nos outros."""
+    if estilo == "preto":
+        _, vh, y0 = caixa_preto(W, H)
+        return 0, y0, L, vh
+    if estilo in ("desfocado", "template"):
+        vw, vh, y0 = caixa_inteira(W, H, *((L, A) if estilo == "desfocado" else (L - 120, 1300)))
+        return _pos((L - vw) / 2), y0, vw, vh
+    return None
+
+
+def lugar_marca(canto, estilo, W, H):
+    """Onde a imagem da marca d'água entra (expressão do overlay do ffmpeg)."""
+    caixa = retangulo_video(estilo, W, H) if canto == "video_baixo_esquerda" else None
+    if not caixa:
+        return "W-w-40:40"
+    x, y, _, vh = caixa
+    return f"{x + 24}:{y + vh}-h-24"
+
+
+LAYOUTS = {"tela_cheia": filtro_tela_cheia, "desfocado": filtro_desfocado, "template": filtro_template,
+           "preto": filtro_preto}
 
 
 # =============================================================== estilo "tweet" (o do canal)
@@ -1532,9 +1592,10 @@ MARCA_IMG = "marca_dagua_img"        # cópia da imagem da marca d'água na past
 
 
 def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0, tweet=None, foco=None, normalizar=True,
-           marca_img=False):
+           marca_img=0, marca_xy="W-w-40:40"):
     """Corta os pedaços, alterna zoom (punch-in) a cada corte, junta, põe legenda e normaliza o áudio.
     tweet = (geo, moldura.png): o zoom mexe só no cartão, que depois vai pra tela branca com a moldura por cima.
+    marca_img = largura máxima (px) da imagem da marca d'água; 0 = sem imagem. marca_xy = onde ela fica (overlay).
     Segmento (p, p, dur) = congela: 1 quadro parado em p, zoom forte na reação (foco = y da câmera), sem som."""
     filtro_base = layout[0]
     bw, bh = (tweet[0]["w"], tweet[0]["h"]) if tweet else (L, A)
@@ -1576,9 +1637,9 @@ def montar(video, segmentos, ass_nome, saida, layout, cwd, flash=0, tweet=None, 
         partes.append(f"[vm]format=yuv420p,ass={ass_nome}:fontsdir=fontes{fim_v}")
     else:
         partes.append(f"[vc]format=yuv420p,ass={ass_nome}:fontsdir=fontes{fim_v}")
-    if marca_img:               # imagem no canto de cima à direita, 70% opaca, até 220 px de largura
-        partes.append(f"movie={MARCA_IMG},scale='min(220,iw)':-1,format=rgba,colorchannelmixer=aa=0.7[mk];"
-                      f"[vl][mk]overlay=W-w-40:40,format=yuv420p[v]")
+    if marca_img:               # imagem 70% opaca, até marca_img px de largura (padrão: canto de cima à direita)
+        partes.append(f"movie={MARCA_IMG},scale='min({int(marca_img)},iw)':-1,format=rgba,colorchannelmixer=aa=0.7[mk];"
+                      f"[vl][mk]overlay={marca_xy},format=yuv420p[v]")
     partes.append("[ac]loudnorm=I=-14:TP=-1.5:LRA=11[aout]" if normalizar else "[ac]anull[aout]")
     rodar(["ffmpeg", "-y", "-v", "error", "-stats", *entradas, "-filter_complex", ";".join(partes),
            "-map", "[v]", "-map", "[aout]", "-c:v", "libx264", "-preset", "medium", "-crf", "19",
@@ -1823,11 +1884,11 @@ def fazer(a):
         else:
             print(f"aviso: não achei a imagem do template ({c.get('template') or 'vazio'}); usei o desfocado", flush=True)
             estilo = "desfocado"
-    marca_dagua, marca_img = c.get("marca_dagua") or "", False
+    marca_dagua, marca_img = c.get("marca_dagua") or "", 0
     if marca_dagua.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
         if Path(marca_dagua).expanduser().is_file():
             shutil.copy2(Path(marca_dagua).expanduser(), pasta / MARCA_IMG)
-            marca_img = True
+            marca_img = int(c.get("marca_dagua_largura") or 220)
         else:
             print(f"aviso: não achei a imagem da marca d'água ({marca_dagua}); segui sem", flush=True)
         marca_dagua = ""
@@ -1927,7 +1988,8 @@ def fazer(a):
             print(f"   montando {nome_mp4} ({dur:.0f}s, {len(segmentos)} pedaços, estilo {est}, "
                   f"{len(coments)} comentário(s){', congela' if jc else ''})…", flush=True)
             montar(bruto.name, segmentos, ass.name, saida_dia / nome_mp4, layout, pasta, flash, tweet, foco,
-                   normalizar=c.get("normalizar_audio", True), marca_img=marca_img)
+                   normalizar=c.get("normalizar_audio", True), marca_img=marca_img,
+                   marca_xy=lugar_marca(c.get("marca_dagua_canto"), est, W, H))
             print(f"   ✓ {saida_dia / nome_mp4}")
         arquivos = {"tiktok_shorts": versoes[0][1], "instagram": versoes[1][1] if versao_ig else versoes[0][1]}
         capa_ms = escolher_capa(saida_dia / versoes[0][1], dur, c.get("capa", "auto"))
@@ -2180,9 +2242,10 @@ def main():
     p.set_defaults(f=escolher)
     p = sub.add_parser("fazer")
     p.add_argument("nome")
-    p.add_argument("--estilo", choices=["tweet", "classico", "tela_cheia", "desfocado", "template"],
+    p.add_argument("--estilo", choices=["tweet", "classico", "tela_cheia", "desfocado", "template", "preto"],
                    help="vale mais que o layout do preset: tweet (cartão branco), classico (câmera em cima), "
-                        "tela_cheia, desfocado (inteiro sobre ele mesmo desfocado) ou template (sobre uma imagem)")
+                        "tela_cheia, desfocado (inteiro sobre ele mesmo desfocado), template (sobre uma imagem) ou "
+                        "preto (de ponta a ponta, até 4:3, no fundo preto)")
     p.add_argument("--so", help="só esses momentos do escolhidos.json (ex.: 3 ou 1,3), pra refazer o que faltou")
     p.add_argument("--preset", help="troca o preset.json da pasta de trabalho por este")
     p.set_defaults(f=fazer)

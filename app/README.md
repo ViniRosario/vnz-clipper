@@ -25,6 +25,11 @@ com "cole o link e corte"). Pra ver, marque "Mostrar o modo automático e os pre
 automático ligado, eles sempre aparecem. O link que você cola nunca usa preset: qualquer tamanho, o Claude acha os
 melhores momentos.
 - **Início**: o que está acontecendo agora e o que espera você.
+  Embaixo do link, o bloco **Automático** tem dois cartões: **Cortar lives** (canais do YouTube ou da Twitch; acha
+  os melhores momentos) e **Repostar Shorts** (canais do YouTube; o Short inteiro, com o cabeçalho tweet e o seu @).
+  Cada cartão é um preset por baixo (o primeiro com tratamento longo ou curto; cria se não tiver). Ligar um cartão
+  liga a postagem sem aprovação desse preset, põe o `modo: automatico` e, se faltar, o worker no Agendador do
+  Windows (`scripts\agendar-auto.ps1`). Os dois desligados voltam pro manual.
   - Em cima: se está em **Manual** ou **Automático** (troca ali), quando roda sozinho, os presets ligados (e se cada um
     posta direto ou espera aprovação) e o botão **Rodar agora**. Se algo impede o automático de funcionar (nenhum
     preset ligado, falta a chave do Buffer, o Windows não agenda), aparece um aviso amarelo.

@@ -16,6 +16,11 @@ fontes:
   # Pastas do PC: vídeo novo que aparecer nelas entra sozinho (o mesmo arquivo em duas pastas conta uma vez).
   #   - D:\Videos\entrada
   pastas: []
+  # Pastas do Google Drive compartilhadas por link ("qualquer pessoa com o link"). Vídeo novo nelas entra sozinho
+  # e só é baixado quando for a vez dele. Sem chave nem login: lê a página pública da pasta.
+  #   - https://drive.google.com/drive/folders/ID
+  drive: []
+  drive_filtro: ""        # só entra nas subpastas cujo nome tem uma destas palavras (vírgula). Vazio = todas
 
 escolha:
   tema: ""                # palavras que ganham prioridade no acervo, separadas por vírgula. Vazio = qualquer assunto
@@ -47,7 +52,8 @@ texto:
 estilo:
   # tweet = fundo branco com cabeçalho de tweet e o vídeo num cartão; classico = câmera em cima e jogo embaixo;
   # tela_cheia = o vídeo ocupa a tela toda (corta as bordas); desfocado = o vídeo inteiro sobre ele mesmo desfocado;
-  # template = o vídeo inteiro sobre uma imagem sua (1080x1920)
+  # template = o vídeo inteiro sobre uma imagem sua (1080x1920); preto = o vídeo de ponta a ponta (laterais cortadas
+  # até 4:3) no meio de um fundo preto
   layout: tweet
   template: ""            # imagem de fundo do layout template (caminho relativo a esta pasta ou completo)
   logo: ""                # logo redondo do cabeçalho do tweet (imagem). Vazio = sem logo
@@ -57,6 +63,8 @@ estilo:
   cortar_silencio: on     # tira as pausas (corte seco). O tratamento curto nunca corta, pra manter o timing
   normalizar_audio: on    # volume igual em todos os cortes (-14 LUFS, o das redes)
   marca_dagua: ""         # texto (ex.: "@seucanal") ou imagem PNG no canto. Vazio = sem
+  marca_dagua_largura: 220  # largura máxima da imagem da marca d'água, em pixels (a tela tem 1080)
+  marca_dagua_canto: cima_direita   # cima_direita (da tela) ou video_baixo_esquerda (dentro do vídeo)
   desfocar_overlay: on    # desfoca logos e QR codes de terceiros que ficam parados na tela
   capa: auto              # quadro da capa: auto (o mais nítido do começo), inicio, ou o segundo (ex.: 2.5)
 

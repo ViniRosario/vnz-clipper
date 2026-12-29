@@ -30,7 +30,6 @@ UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos"
 # upload pra postar; readonly pra ver a situação do vídeo agendado (privado) e o nome do canal no login
 ESCOPOS = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 TENTATIVAS = 5                  # quedas no meio do upload: continua de onde parou, até N vezes
-PEDACO = 8 * 1024 * 1024        # lê o arquivo em pedaços: não põe o vídeo inteiro na memória
 
 _tokens: dict[str, tuple[str, float]] = {}      # conta -> (access token, expira em)
 
@@ -120,15 +119,14 @@ def corpo_do_video(titulo: str, descricao: str, categoria: str, agendar_para: da
 
 
 def _enviar_de(sessao: str, video: Path, inicio: int, tam: int) -> requests.Response:
-    def pedacos():
-        with open(video, "rb") as f:
-            f.seek(inicio)
-            while bloco := f.read(PEDACO):
-                yield bloco
-    cab = {"Content-Type": "video/mp4", "Content-Length": str(tam - inicio)}
+    """Manda o arquivo a partir do byte inicio. Vai o arquivo aberto (não um gerador): assim o requests manda só o
+    Content-Length certo; com gerador ele somava "Transfer-Encoding: chunked" e o Google derrubava a conexão."""
+    cab = {"Content-Type": "video/mp4"}
     if inicio:
         cab["Content-Range"] = f"bytes {inicio}-{tam - 1}/{tam}"
-    return requests.put(sessao, data=pedacos(), headers=cab, timeout=600)
+    with open(video, "rb") as f:
+        f.seek(inicio)
+        return requests.put(sessao, data=f, headers=cab, timeout=600)
 
 
 def _onde_parou(sessao: str, tam: int) -> int | requests.Response:

@@ -111,6 +111,18 @@ class TestFazerComEstilo(unittest.TestCase):
         self.assertTrue(m["montar"].call_args.kwargs["marca_img"])
         self.assertNotIn("marca.png", ass)
 
+    def test_preto_corta_as_laterais_ate_4_por_3_e_o_titulo_fica_acima(self):
+        filtro, _, y_tit = vnz.filtro_preto(1920, 1080, None)
+        self.assertIn("crop=1440:1080", filtro)
+        self.assertIn("pad=1080:1920:0:554:black", filtro)
+        self.assertLess(y_tit, 554)
+        self.assertIn("crop=720:1280", vnz.filtro_preto(720, 1280, None)[0])     # vertical: não corta nada
+
+    def test_marca_no_canto_de_baixo_do_video(self):
+        self.assertEqual(vnz.lugar_marca("video_baixo_esquerda", "preto", 1920, 1080), "24:1364-h-24")
+        self.assertEqual(vnz.lugar_marca("video_baixo_esquerda", "tweet", 1920, 1080), "W-w-40:40")
+        self.assertEqual(vnz.lugar_marca("cima_direita", "preto", 1920, 1080), "W-w-40:40")
+
     def test_com_preset_sem_logo_o_tweet_sai_sem_o_logo_da_skill(self):
         with mock.patch.object(vnz, "_PRESET", {"preset": "memes", "logo": ""}):
             self.assertIsNone(vnz.logo_tweet())

@@ -1,4 +1,5 @@
 """Tratamento curto (memes, clipes): o vídeo vai inteiro, com duração e resolução conferidas."""
+import base64
 import json
 import sys
 import tempfile
@@ -100,6 +101,28 @@ class TestPedidoCurto(unittest.TestCase):
         self.assertIn("abaixo de 70", instrucao)
         self.assertEqual([(m["inicio"], m["fim"], m["titulo"]) for m in momentos],
                          [("00:00:00", "00:00:21", "Quando o gato")])
+
+    def test_com_quadros_as_imagens_vao_na_mensagem_e_continua_sem_ferramentas(self):
+        with tempfile.TemporaryDirectory() as d:
+            pasta = Path(d)
+            (pasta / "candidatos.txt").write_text("VÍDEO CURTO", encoding="utf-8")
+            (pasta / "info.json").write_text(json.dumps({"curto": True, "duracao": 30}), encoding="utf-8")
+            (pasta / "quadros").mkdir()
+            for i in (2, 1, 10):
+                (pasta / "quadros" / f"q{i}.jpg").write_bytes(f"img{i}".encode())
+            resposta = json.dumps([{"inicio": "00:00:00", "fim": "00:00:30", "nota": 91, "titulo": "Zano no show"}])
+            saida = "\n".join([json.dumps({"type": "system"}),
+                               json.dumps({"type": "result", "subtype": "success", "result": resposta})])
+            with mock.patch.object(escolha_ia, "achar_claude", return_value="claude"), \
+                    mock.patch.object(escolha_ia.subprocess, "run") as run:
+                run.return_value = SimpleNamespace(returncode=0, stdout=saida, stderr="")
+                momentos = escolha_ia.escolher_momentos(pasta, 1, pasta, log=lambda _: None, nota_minima=80)
+            args, msg = run.call_args.args[0], json.loads(run.call_args.kwargs["input"])
+        self.assertIn("stream-json", args)
+        self.assertEqual(args[args.index("--tools") + 1], "")
+        imgs = [c["source"]["data"] for c in msg["message"]["content"] if c["type"] == "image"]
+        self.assertEqual([base64.b64decode(x) for x in imgs], [b"img1", b"img2", b"img10"])
+        self.assertEqual([m["titulo"] for m in momentos], ["Zano no show"])
 
 
 if __name__ == "__main__":

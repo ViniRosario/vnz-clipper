@@ -91,6 +91,27 @@ class TestCadencia(Publicacao):
         self.assertEqual(len({q["tiktok"] for q in plano.values()}), 3)
         self.assertLess(len({q["tiktok"].date() for q in plano.values()}), 3)   # o global (1 por dia) daria 3 dias
 
+    def test_teto_de_uma_rede_fica_com_a_maior_nota_e_nao_segura_as_outras(self):
+        self.preset("a", "  cadencia:\n    posts_por_dia: 3\n    intervalo_h: 1\n    por_rede: {youtube: 1}\n")
+        for n, nota in ((1, 80), (2, 95), (3, 85)):
+            mp4 = self.do_preset(n, "a")
+            ficha = json.loads(mp4.with_suffix(".json").read_text(encoding="utf-8"))
+            mp4.with_suffix(".json").write_text(json.dumps({**ficha, "nota": nota}), encoding="utf-8")
+        plano, _ = self.plano()
+        primeiro_dia = min(q["tiktok"].date() for q in plano.values())
+        no_dia = {k for k, q in plano.items() if q["tiktok"].date() == primeiro_dia}
+        self.assertEqual(no_dia, {"01", "02", "03"})                           # TikTok: os 3 no mesmo dia
+        com_yt = [k for k in no_dia if "youtube" in plano[k]]
+        self.assertEqual(com_yt, ["02"])                                         # YouTube: só o de nota 95
+        self.assertEqual(f"{plano['02']['tiktok']:%H:%M}", "08:00")              # e a maior nota vai primeiro
+
+    def test_teto_por_rede_e_conferido(self):
+        for texto in ("    por_rede: {orkut: 1}\n", "    por_rede: {youtube: 0}\n", "    por_rede: 1\n"):
+            with self.subTest(texto):
+                self.preset("a", "  cadencia:\n" + texto)
+                with self.assertRaisesRegex(config.ErroConfig, "posts_por_rede"):
+                    presets.ler(self.presets / "a.yaml")
+
     def test_cadencia_e_contas_sao_conferidas(self):
         for texto, msg in (("  contas:\n    orkut: x\n", "contas precisa"),
                            ("  cadencia:\n    ritmo: 2\n", "cadencia só aceita"),

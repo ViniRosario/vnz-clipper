@@ -27,8 +27,10 @@ TOKEN = "https://oauth2.googleapis.com/token"
 AUTORIZAR = "https://accounts.google.com/o/oauth2/v2/auth"
 API = "https://www.googleapis.com/youtube/v3"
 UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos"
-# upload pra postar; readonly pra ver a situação do vídeo agendado (privado) e o nome do canal no login
-ESCOPOS = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
+# upload pra postar; readonly pra ver a situação do vídeo agendado (privado) e o nome do canal no login;
+# force-ssl pra apagar um agendado que não deve mais sair (apagar())
+ESCOPOS = ("https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly "
+           "https://www.googleapis.com/auth/youtube.force-ssl")
 TENTATIVAS = 5                  # quedas no meio do upload: continua de onde parou, até N vezes
 
 _tokens: dict[str, tuple[str, float]] = {}      # conta -> (access token, expira em)
@@ -197,6 +199,16 @@ def ver_video(video_id: str, conta: str = "") -> dict:
         status = "sent" if st.get("privacyStatus") in ("public", "unlisted") else "error"
     return {"id": video_id, "status": status, "dueAt": st.get("publishAt"),
             "externalLink": f"https://youtube.com/shorts/{video_id}"}
+
+
+def apagar(video_id: str, conta: str = "", so_agendado: bool = True) -> None:
+    """Apaga um vídeo do canal. so_agendado: só se ainda for privado com horário (nunca um que já está no ar)."""
+    if so_agendado and ver_video(video_id, conta)["status"] != "scheduled":
+        raise ErroYouTube(f"{video_id} já não está agendado (está no ar ou com erro): não apago")
+    r = requests.delete(f"{API}/videos", params={"id": video_id}, timeout=30,
+                        headers={"Authorization": f"Bearer {token_de_acesso(conta)}"})
+    if r.status_code != 204:
+        raise ErroYouTube(f"YouTube não apagou {video_id}: {_erro(r)}")
 
 
 def estatisticas(video_id: str, conta: str = "") -> dict:

@@ -47,7 +47,7 @@ CANTOS = ("cima_direita", "video_baixo_esquerda")       # onde vai a imagem da m
 IMAGENS = (".png", ".jpg", ".jpeg", ".webp")
 CAMINHOS = ("template", "logo", "marca_dagua")
 CADENCIA = {"redes": "redes", "horarios": "horarios_postagem", "posts_por_dia": "posts_por_dia",
-            "intervalo_h": "intervalo_h"}           # cadência do preset -> chave global que ela troca         # podem ser caminho de imagem (relativo à pasta do preset)
+            "intervalo_h": "intervalo_h", "por_rede": "posts_por_rede"}           # cadência do preset -> chave global que ela troca         # podem ser caminho de imagem (relativo à pasta do preset)
 # o que o resto do código lê do preset, com os nomes de sempre (config.ler() devolve tudo junto com o global)
 PLANAS = ["preset", "tratamento", *PADRAO["fontes"], *PADRAO["escolha"], *PADRAO["texto"], *PADRAO["estilo"],
           "modo_aprovacao"]

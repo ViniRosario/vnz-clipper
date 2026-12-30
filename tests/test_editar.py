@@ -55,6 +55,17 @@ class TestEditar(unittest.TestCase):
         self.assertEqual(sorted(c["arquivo"] for c in self.b.cortes("pronto")),
                          ["2026-12-17/01 - a-10.mp4", "2026-12-17/01 - a-200.mp4", "2026-12-17/01 - b-50.mp4"])
 
+    def test_corte_montado_antes_do_dia_dele_conta_como_pronto_e_nao_e_montado_de_novo(self):
+        # corte de amanhã montado hoje: a skill grava na pasta de hoje, que é mais antiga que o dia do corte
+        hoje, amanha = date.today().isoformat(), (date.today() + timedelta(days=1)).isoformat()
+        self.escolhido("a", 10, dia=amanha)
+        (self.pasta / hoje).mkdir()
+        c = self.b.do_dia(amanha)[0]
+        (self.pasta / hoje / "01 - a.json").write_text(json.dumps({"id": c["id"]}), encoding="utf-8")
+        editar.conferir(self.b, self.pasta)
+        self.assertEqual([(x["status"], x["arquivo"]) for x in self.b.do_dia(amanha)],
+                         [("pronto", f"{hoje}/01 - a.mp4")])
+
     def test_com_aprovacao_ligada_sai_pendente_e_desligada_sai_aprovado(self):
         self.cfg["modo_aprovacao"] = True
         self.escolhido("a", 10)

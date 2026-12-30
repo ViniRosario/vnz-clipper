@@ -36,7 +36,8 @@ def conferir(banco: Banco, pasta_cortes: Path) -> None:
     escolhidos = {c["id"]: c for c in banco.cortes("escolhido")}
     if not escolhidos or not pasta_cortes.exists():
         return
-    desde = min(c["dia"] for c in escolhidos.values())
+    # a skill grava na pasta do dia em que montou: corte feito antes do dia dele fica numa pasta mais antiga
+    desde = min([c["dia"] for c in escolhidos.values() if c["dia"]] + [date.today().isoformat()])
     for ficha in pasta_cortes.glob("????-??-??/*.json"):
         if ficha.parent.name < desde:
             continue

@@ -25,6 +25,7 @@ GLOBAL = {
     "horarios_postagem": "12:00,18:00,21:00",
     "redes": ["tiktok", "instagram", "youtube"],
     "posts_por_dia": 3,
+    "posts_por_rede": {},
     "intervalo_h": 2,
     "variacao_min": 20,
     "dias_a_frente": 1,
@@ -183,6 +184,8 @@ def conferir_cadencia(cad: dict, nome_arquivo: str) -> dict:
             if isinstance(cad[k], bool) or not isinstance(cad[k], int) or not mini <= cad[k] <= maxi:
                 raise ErroConfig(f"{nome_arquivo}: {k} da cadência precisa ser um número inteiro de {mini} a {maxi}")
             out[k] = cad[k]
+    if "posts_por_rede" in cad:
+        out["posts_por_rede"] = _por_rede(cad["posts_por_rede"], nome_arquivo)
     return out
 
 
@@ -236,4 +239,16 @@ def _conferir(texto: str, arquivo: Path) -> dict:
     c["redes"] = _lista(c["redes"])
     if not c["redes"] or set(c["redes"]) - set(REDES):
         raise ErroConfig(f"{arquivo.name}: redes precisa ter pelo menos uma destas: {', '.join(REDES)}")
+    c["posts_por_rede"] = _por_rede(c["posts_por_rede"], arquivo.name)
     return c
+
+
+def _por_rede(v, nome_arquivo: str) -> dict:
+    """{rede: N}: teto de posts por dia só nessa rede (abaixo do posts_por_dia). Ex.: {youtube: 1}."""
+    v = v or {}
+    mini, maxi = LIMITES["posts_por_dia"]
+    if not isinstance(v, dict) or set(v) - set(REDES) or any(
+            isinstance(n, bool) or not isinstance(n, int) or not mini <= n <= maxi for n in v.values()):
+        raise ErroConfig(f"{nome_arquivo}: posts_por_rede precisa ser {{rede: número de {mini} a {maxi}}}, "
+                         f"com as redes {', '.join(REDES)} (ex.: {{youtube: 1}})")
+    return dict(v)

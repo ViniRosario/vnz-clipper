@@ -82,4 +82,5 @@ publicacao:
   #   horarios: "11:00,19:00"
   #   posts_por_dia: 2
   #   intervalo_h: 3
+  #   por_rede: {youtube: 1}     # teto menor numa rede só (vai o corte de nota mais alta)
   cadencia: {}

@@ -20,7 +20,7 @@ from .corte import Corte
 CHAVES = {"automatico": "postagem_automatica", "horarios": "horarios_postagem", "redes": "redes",
           "max_por_dia": "posts_por_dia", "intervalo_h": "intervalo_h", "variacao_min": "variacao_min",
           "carencia_min": "carencia_min", "dias_a_frente": "dias_a_frente", "validade_dias": "validade_dias",
-          "ritmo": "ritmo_automatico"}
+          "ritmo": "ritmo_automatico", "por_rede": "posts_por_rede"}
 ANTECEDENCIA = timedelta(minutes=10)    # o Buffer só aceita horário no futuro
 
 
@@ -90,6 +90,13 @@ def cabe(t: datetime, usados: list[datetime], regras: dict, maximo: int | None =
     return no_dia < (maximo or regras["max_por_dia"]) and all(abs(t - x) >= timedelta(hours=regras["intervalo_h"]) for x in usados)
 
 
+def maximo(rc: dict, rede: str, ajuste: dict) -> int:
+    """Posts por dia nessa rede: o ritmo automático em cima do posts_por_dia, sem passar do teto da rede."""
+    n = metricas.por_dia(rc["max_por_dia"], rede, ajuste)
+    teto = (rc.get("por_rede") or {}).get(rede)
+    return min(n, teto) if teto else n
+
+
 def variacao(base: datetime, rede: str, minutos: int) -> timedelta:
     """Sorteio fixo por horário + rede: o plano não muda a cada vez que o app consulta."""
     return timedelta(minutes=random.Random(f"{base:%Y-%m-%d %H:%M}/{rede}").randint(-minutos, minutos))
@@ -103,7 +110,7 @@ def horarios_base(agora: datetime, regras: dict) -> list[datetime]:
 
 def na_fila(agora: datetime, regras: dict, reg: dict, dia: date | None = None,
             so_do_auto: bool = False, do_corte: DoCorte | None = None) -> list[tuple[Path, list[str]]]:
-    """Cortes que faltam postar e em quais redes. Mais novos primeiro (dia mais recente; dentro dele 01, 02...).
+    """Cortes que faltam postar e em quais redes. Mais novos primeiro (dia mais recente; dentro dele a maior nota, depois 01, 02...).
     Com dia (botão "Agendar o dia"): só os daquele dia, sem carência nem validade, porque você já revisou.
     so_do_auto: só os que o modo automático fez. Os dele não têm carência (você já aprovou, ou desligou a aprovação),
     e o que está esperando aprovação nunca entra. Rede que falhou há pouco espera (sem dia) antes de entrar de novo."""
@@ -118,7 +125,9 @@ def na_fila(agora: datetime, regras: dict, reg: dict, dia: date | None = None,
                   and date.fromisoformat(p.name) >= limite] if raiz.exists() else []
     fila = []
     for pasta in sorted(pastas, key=lambda p: p.name, reverse=True):
-        for video in sorted(pasta.glob("*.mp4")) if pasta.exists() else []:
+        # dentro do dia, a maior nota primeiro: rede com pouca vaga (posts_por_rede) fica com o melhor corte
+        for video in sorted(pasta.glob("*.mp4"), key=lambda v: (-(Corte(v).ficha().get("nota") or 0), v.name)) \
+                if pasta.exists() else []:
             do_auto = Corte(video).ficha().get("id") is not None
             if video.stem.endswith("_ig") or Corte(video).pendente or (so_do_auto and not do_auto):
                 continue
@@ -150,14 +159,16 @@ def planejar(agora: datetime | None = None, regras: dict | None = None, dia: dat
     for video, faltam in na_fila(agora, regras, reg, dia, so_do_auto, do_corte):
         rc = do_corte.regras_de(video)
         contas = {r: do_corte.conta(video, r) for r in faltam}
+        por_rede = rc.get("por_rede") or {}
         for base in horarios_base(agora, rc):
             quando = {r: base + variacao(base, r, rc["variacao_min"]) for r in faltam}
-            if all(t > agora + ANTECEDENCIA and cabe(t, oc.get((contas[r], r), []), rc,
-                                                            metricas.por_dia(rc["max_por_dia"], r, ajuste))
-                   for r, t in quando.items()):
-                for r, t in quando.items():
+            cabem = {r: t for r, t in quando.items() if t > agora + ANTECEDENCIA and cabe(
+                t, oc.get((contas[r], r), []), rc, maximo(rc, r, ajuste))}
+            # rede com teto próprio (posts_por_rede) não segura as outras: sem vaga nela, o corte vai sem ela
+            if cabem and all(r in cabem for r in quando if r not in por_rede):
+                for r, t in cabem.items():
                     oc.setdefault((contas[r], r), []).append(t)
-                plano.append({"video": video, "quando": quando})
+                plano.append({"video": video, "quando": cabem})
                 break
         else:
             sem_vaga.append(video)

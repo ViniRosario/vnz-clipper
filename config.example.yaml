@@ -12,6 +12,7 @@ modo: automatico
 horarios_postagem: "12:00,18:00,21:00"   # horário da Bahia; tenha pelo menos um horário por corte do dia
 redes: tiktok, instagram, youtube
 posts_por_dia: 3          # no máximo N por rede no mesmo dia, contando os feitos à mão
+posts_por_rede: {}        # teto menor numa rede só, ex.: {youtube: 1} (vai sempre o corte de nota mais alta)
 intervalo_h: 2            # pelo menos N horas entre dois posts na mesma rede
 variacao_min: 20          # cada rede sai num minuto sorteado até ±N do horário: nada de 12:00 cravado todo dia
 dias_a_frente: 1          # agenda até N dias depois de hoje (o Buffer grátis guarda só 10 posts por rede)
